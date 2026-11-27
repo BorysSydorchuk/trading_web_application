@@ -824,17 +824,17 @@ def cmd_test_role(env_file: Path) -> int:
             raise NativePgError(
                 "Сервер слухає не лише localhost: роль із публічним тестовим паролем не створено."
             )
-        set_role_password(db, TEST_ROLE, TEST_ROLE_PASSWORD, create=not role_exists(db, TEST_ROLE))
-        say(f"Роль {TEST_ROLE} готова (лише для тестів, CREATEDB).")
         owner = database_owner(db, LOCAL_TEST_DB)
-        if owner is None:
-            create_database(db, LOCAL_TEST_DB, as_test, owner=TEST_ROLE)
-            say(f"Базу {LOCAL_TEST_DB} створено (власник {TEST_ROLE}).")
-        elif owner != TEST_ROLE:
+        if owner is not None and owner != TEST_ROLE:
             raise NativePgError(
                 f"База {LOCAL_TEST_DB} уже є, але її власник {owner}, а не {TEST_ROLE}; "
                 "нічого не змінено."
             )
+        set_role_password(db, TEST_ROLE, TEST_ROLE_PASSWORD, create=not role_exists(db, TEST_ROLE))
+        say(f"Роль {TEST_ROLE} готова (лише для тестів, CREATEDB).")
+        if owner is None:
+            create_database(db, LOCAL_TEST_DB, as_test, owner=TEST_ROLE)
+            say(f"Базу {LOCAL_TEST_DB} створено (власник {TEST_ROLE}).")
         else:
             say(f"База {LOCAL_TEST_DB} уже існує (власник {TEST_ROLE}).")
     if native.port != TEST_ENV_PORT:

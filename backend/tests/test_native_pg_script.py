@@ -913,8 +913,18 @@ def test_test_role_resets_an_existing_role_and_keeps_its_database(
 def test_test_role_refuses_a_test_database_owned_by_another_role(
     monkeypatch: pytest.MonkeyPatch, role_env: Path
 ) -> None:
+    roles: list[str] = []
+    monkeypatch.setattr(npg, "set_role_password", lambda *_a, **_k: roles.append("role"))
+    db = _FakeDb(role=True, owner="journal")
+
+    @contextmanager
+    def fake_connect(_conn: Any, *, autocommit: bool = False) -> Iterator[_FakeDb]:
+        yield db
+
+    monkeypatch.setattr(npg, "connect", fake_connect)
     with pytest.raises(npg.NativePgError):
-        _run_test_role(monkeypatch, role_env, _FakeDb(role=True, owner="journal"))
+        npg.cmd_test_role(role_env)
+    assert roles == []  # refused before any role statement
 
 
 def test_test_role_refuses_a_server_listening_beyond_localhost(
@@ -928,6 +938,7 @@ def test_env_file_option_is_refused_for_other_commands(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     called: list[str] = []
+
     def fake_run(*_args: object) -> int:
         called.append("run")
         return 0
