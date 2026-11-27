@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import os
 from pathlib import Path
 
 import pytest
@@ -302,14 +303,39 @@ def test_invalid_whisper_bool_rejected(clean_env: pytest.MonkeyPatch, tmp_path: 
         Settings(_env_file=_write_env(tmp_path / ".env", _DB_LINE))
 
 
-def test_tests_never_read_the_real_env_file() -> None:
-    """Owner/PM 2026-11-27: conftest sets TJ_NO_ENV_FILE, get_settings() then reads only the
-    environment (tests/test.env), so a fresh worktree needs no copied .env."""
-    import os
+def test_tests_never_read_the_real_env_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Owner/PM 2026-11-27: with TJ_NO_ENV_FILE=1 (set by conftest) get_settings() ignores the
+    env file; without the flag it reads it. The real .env is never opened here."""
+    from app import config as cfg
 
-    from app.config import NO_ENV_FILE_VAR, get_settings
+    env = _write_env(
+        tmp_path / ".env", "DATABASE_URL=postgresql+psycopg://a@h/x\nLOG_LEVEL=DEBUG\n"
+    )
+    monkeypatch.setitem(cfg.Settings.model_config, "env_file", env)
+    monkeypatch.delenv("LOG_LEVEL", raising=False)
+    try:
+        assert os.environ.get(cfg.NO_ENV_FILE_VAR) == "1"
+        cfg.get_settings.cache_clear()
+        assert cfg.get_settings().log_level != "DEBUG"  # flag on: the file is ignored
+        monkeypatch.delenv(cfg.NO_ENV_FILE_VAR)
+        cfg.get_settings.cache_clear()
+        assert cfg.get_settings().log_level == "DEBUG"  # flag off: the file is read
+    finally:
+        cfg.get_settings.cache_clear()
 
-    assert os.environ.get(NO_ENV_FILE_VAR) == "1"
-    settings = get_settings()
-    assert settings.anthropic_api_key.get_secret_value() == ""
-    assert (settings.test_database_url or "").endswith("_test")
+
+def test_password_helpers_skip_only_the_real_env_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app import config as cfg
+
+    monkeypatch.delenv("MT5_PASSWORD_1", raising=False)
+    real = cfg.REPO_ROOT / ".env"
+    assert cfg.env_file_allowed(real) is False  # flag on (conftest)
+    temp = _write_env(tmp_path / ".env", "MT5_PASSWORD_1=from-temp\n")
+    assert cfg.env_file_allowed(temp) is True
+    secret = cfg.mt5_password_for(1, env_file=temp)
+    assert secret is not None
+    assert secret.get_secret_value() == "from-temp"

@@ -204,6 +204,14 @@ def get_settings() -> Settings:
 MT5_PASSWORD_PREFIX = "MT5_PASSWORD_"  # noqa: S105 - key name, not a secret
 
 
+def env_file_allowed(path: Path) -> bool:
+    """False for the real repo .env while ``TJ_NO_ENV_FILE=1`` (tests): another file (a test's
+    temp .env) is always read."""
+    if os.environ.get(NO_ENV_FILE_VAR) != "1":
+        return True
+    return path.resolve() != (REPO_ROOT / ".env").resolve()
+
+
 def mt5_password_key(login: int) -> str:
     """Name of the `.env` key holding the investor password of an MT5 login."""
     return f"{MT5_PASSWORD_PREFIX}{login}"
@@ -220,7 +228,7 @@ def mt5_password_for(login: int, *, env_file: Path | None = None) -> SecretStr |
     value = os.environ.get(key)
     if value is None:
         path = ENV_FILE if env_file is None else env_file
-        if path.is_file():
+        if env_file_allowed(path) and path.is_file():
             file_values = {k.upper(): v for k, v in dotenv_values(path, encoding="utf-8").items()}
             value = file_values.get(key)
     if value is None or value.strip() == "":

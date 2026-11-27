@@ -796,20 +796,47 @@ def role_exists(db: Any, role: str) -> bool:
         return cur.fetchone() is not None
 
 
+def database_owner(db: Any, name: str) -> str | None:
+    with db.cursor() as cur:
+        cur.execute("SELECT pg_get_userbyid(datdba) FROM pg_database WHERE datname = %s", (name,))
+        row = cur.fetchone()
+    return None if row is None else str(row[0])
+
+
+def localhost_only(db: Any) -> bool:
+    """The published test password is fine only on a server that listens on localhost."""
+    with db.cursor() as cur:
+        cur.execute("SHOW listen_addresses")
+        row = cur.fetchone()
+    value = "" if row is None else str(row[0])
+    return {a.strip() for a in value.split(",") if a.strip()} <= {"localhost", "127.0.0.1", "::1"}
+
+
 def cmd_test_role(env_file: Path) -> int:
     """Create (or reset) the test-only role and its database on the native server."""
     native = native_settings(env_values(read_env_text(env_file)))
-    as_test = lambda name: connect(  # noqa: E731
-        Conn(HOST, native.port, TEST_ROLE, name, TEST_ROLE_PASSWORD)
-    )
+
+    def as_test(name: str) -> Any:
+        return connect(Conn(HOST, native.port, TEST_ROLE, name, TEST_ROLE_PASSWORD))
+
     with connect(native.superuser(), autocommit=True) as db:
+        if not localhost_only(db):
+            raise NativePgError(
+                "Сервер слухає не лише localhost: роль із публічним тестовим паролем не створено."
+            )
         set_role_password(db, TEST_ROLE, TEST_ROLE_PASSWORD, create=not role_exists(db, TEST_ROLE))
         say(f"Роль {TEST_ROLE} готова (лише для тестів, CREATEDB).")
-        if database_exists(db, LOCAL_TEST_DB):
-            say(f"База {LOCAL_TEST_DB} уже існує.")
-        else:
+        owner = database_owner(db, LOCAL_TEST_DB)
+        if owner is None:
             create_database(db, LOCAL_TEST_DB, as_test, owner=TEST_ROLE)
             say(f"Базу {LOCAL_TEST_DB} створено (власник {TEST_ROLE}).")
+        elif owner != TEST_ROLE:
+            raise NativePgError(
+                f"База {LOCAL_TEST_DB} уже є, але її власник {owner}, а не {TEST_ROLE}; "
+                "нічого не змінено."
+            )
+        else:
+            say(f"База {LOCAL_TEST_DB} уже існує (власник {TEST_ROLE}).")
     if native.port != TEST_ENV_PORT:
         say(
             f"УВАГА: сервер на порту {native.port}, а backend/tests/test.env вказує "

@@ -33,7 +33,7 @@ from pydantic import SecretStr
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.config import ENV_FILE, REPO_ROOT, mt5_password_for
+from app.config import ENV_FILE, REPO_ROOT, env_file_allowed, mt5_password_for
 from app.config_files import get_rules
 from app.domain.broker_time import (
     BrokerTimeRule,
@@ -534,7 +534,7 @@ def summary_line(report: Report) -> str:
 
 def _env_value(key: str) -> str | None:
     value = os.environ.get(key)
-    if value is None and ENV_FILE.is_file():
+    if value is None and env_file_allowed(ENV_FILE) and ENV_FILE.is_file():
         values = {k.upper(): v for k, v in dotenv_values(ENV_FILE, encoding="utf-8").items()}
         value = values.get(key)
     return value
