@@ -13,6 +13,7 @@ Commands:
   switch           DATABASE_URL/TEST_DATABASE_URL -> native (Docker URLs kept as DOCKER_*)
   switch-back      DATABASE_URL/TEST_DATABASE_URL -> the kept Docker URLs
   status           active DB (docker/native), service state, both ports reachable?
+  test-role        test-only role `tj_test` + database `tj_local_test` (tests/test.env)
 
 Never prints a password or a URL; role passwords reach the server only as SCRAM verifiers.
 `.env` editing lives in scripts/native_pg_env.py.
@@ -271,10 +272,10 @@ def drop_database(db: Any, name: str) -> None:
         raise NativePgError(f"Не вдалося видалити порожню базу {name}: {error}")
 
 
-def _create_variants(name: str) -> list[Any]:
+def _create_variants(name: str, owner_role: str = APP_ROLE) -> list[Any]:
     from psycopg import sql
 
-    ident, owner = sql.Identifier(name), sql.Identifier(APP_ROLE)
+    ident, owner = sql.Identifier(name), sql.Identifier(owner_role)
     return [
         sql.SQL(CREATE_DB_ICU).format(ident, owner),
         *(
@@ -285,10 +286,10 @@ def _create_variants(name: str) -> list[Any]:
     ]
 
 
-def create_database(db: Any, name: str, open_db: OpenDb) -> None:
+def create_database(db: Any, name: str, open_db: OpenDb, owner: str = APP_ROLE) -> None:
     """Create `name` (ICU en-US first) and keep the first variant whose Cyrillic smoke test
     passes; a failed variant's (empty) database is dropped before the next one."""
-    for number, statement in enumerate(_create_variants(name), start=1):
+    for number, statement in enumerate(_create_variants(name, owner), start=1):
         error = _execute(db, statement)
         if error:
             say(f"УВАГА: варіант {number} створення {name} не вдався ({error}); пробую наступний.")
@@ -781,8 +782,47 @@ def cmd_status(env_file: Path) -> int:
     return 0
 
 
+# Test-only role and database (owner/PM 2026-11-27): tests never read the real .env; they use
+# tests/test.env with this local role, which owns only its own *_test databases. Not a secret.
+TEST_ROLE = "tj_test"
+TEST_ROLE_PASSWORD = "tj-test-local-only"  # noqa: S105 - test-only, published in tests/test.env
+LOCAL_TEST_DB = "tj_local_test"
+TEST_ENV_PORT = DEFAULT_NATIVE_PORT  # the port written in backend/tests/test.env
+
+
+def role_exists(db: Any, role: str) -> bool:
+    with db.cursor() as cur:
+        cur.execute("SELECT 1 FROM pg_roles WHERE rolname = %s", (role,))
+        return cur.fetchone() is not None
+
+
+def cmd_test_role(env_file: Path) -> int:
+    """Create (or reset) the test-only role and its database on the native server."""
+    native = native_settings(env_values(read_env_text(env_file)))
+    as_test = lambda name: connect(  # noqa: E731
+        Conn(HOST, native.port, TEST_ROLE, name, TEST_ROLE_PASSWORD)
+    )
+    with connect(native.superuser(), autocommit=True) as db:
+        set_role_password(db, TEST_ROLE, TEST_ROLE_PASSWORD, create=not role_exists(db, TEST_ROLE))
+        say(f"Роль {TEST_ROLE} готова (лише для тестів, CREATEDB).")
+        if database_exists(db, LOCAL_TEST_DB):
+            say(f"База {LOCAL_TEST_DB} уже існує.")
+        else:
+            create_database(db, LOCAL_TEST_DB, as_test, owner=TEST_ROLE)
+            say(f"Базу {LOCAL_TEST_DB} створено (власник {TEST_ROLE}).")
+    if native.port != TEST_ENV_PORT:
+        say(
+            f"УВАГА: сервер на порту {native.port}, а backend/tests/test.env вказує "
+            f"{TEST_ENV_PORT}: задайте TEST_DATABASE_URL у середовищі або виправте test.env."
+        )
+    say("Тести більше не читають .env (backend/tests/test.env).")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Перехід на нативний PostgreSQL 16.")
+    # A worktree has no .env: point at the main checkout's (read only by test-role/status).
+    parser.add_argument("--env-file", type=Path, default=None)
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("secrets").add_argument("--force", action="store_true")
     sub.add_parser("install-command")
@@ -795,6 +835,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("switch").add_argument("--force", action="store_true")
     sub.add_parser("switch-back")
     sub.add_parser("status")
+    sub.add_parser("test-role")
     return parser
 
 
@@ -807,6 +848,7 @@ def run(args: argparse.Namespace, env_file: Path) -> int:
         "switch": lambda: cmd_switch(env_file, args.force),
         "switch-back": lambda: cmd_switch_back(env_file),
         "status": lambda: cmd_status(env_file),
+        "test-role": lambda: cmd_test_role(env_file),
     }
     return commands[args.command]()
 
@@ -817,6 +859,11 @@ def main(argv: Sequence[str] | None = None, env_file: Path = ENV_FILE) -> int:
         if reconfigure is not None:
             reconfigure(encoding="utf-8")
     args = build_parser().parse_args(argv)
+    if args.env_file is not None:
+        if args.command not in ("test-role", "status"):
+            say("ПОМИЛКА: --env-file лише для test-role і status.")
+            return 1
+        env_file = args.env_file
     try:
         return run(args, env_file)
     except NativePgError as exc:

@@ -804,3 +804,24 @@ def test_status_prints_resolved_mode_and_key(
     assert "Режим БД: docker (127.0.0.1:5433)" in out
     assert "DB_MODE у .env: docker" in out
     assert ":app@" not in out  # host/port only, never the URL
+
+
+# --------------------------------------------------------------------------- test-only role
+
+
+def test_test_env_matches_the_test_role_and_holds_no_secret() -> None:
+    """tests/test.env (owner/PM 2026-11-27) must point at the role `test-role` creates."""
+    from dotenv import dotenv_values
+    from sqlalchemy.engine import make_url
+
+    values = dotenv_values(REPO / "backend" / "tests" / "test.env", encoding="utf-8")
+    assert set(values) == {"TEST_DATABASE_URL"}  # nothing else: no API key, no MT5 password
+    url = make_url(values["TEST_DATABASE_URL"] or "")
+    assert (url.username, url.password) == (npg.TEST_ROLE, npg.TEST_ROLE_PASSWORD)
+    assert url.database == npg.LOCAL_TEST_DB
+    assert (url.database or "").endswith("_test")
+    assert (url.host, url.port) == (envm.HOST, npg.TEST_ENV_PORT)
+
+
+def test_test_role_is_a_command() -> None:
+    assert npg.build_parser().parse_args(["test-role"]).command == "test-role"

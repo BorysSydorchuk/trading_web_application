@@ -1,4 +1,9 @@
-"""Shared fixtures. Tests run against TEST_DATABASE_URL, never the dev database."""
+"""Shared fixtures. Tests run against TEST_DATABASE_URL, never the dev database.
+
+Tests never read the real .env (owner/PM 2026-11-27): the settings come from
+tests/test.env (a local test-only role, no secrets) and the environment, so a fresh git
+worktree needs no copied .env.
+"""
 
 from __future__ import annotations
 
@@ -13,6 +18,7 @@ from pathlib import Path
 import pytest
 from alembic import command
 from alembic.config import Config
+from dotenv import dotenv_values
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import Engine, create_engine, text
@@ -20,7 +26,7 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
-from app.config import Settings, get_settings
+from app.config import NO_ENV_FILE_VAR, Settings, get_settings
 from tests.fs_guard import GUARD
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
@@ -30,9 +36,17 @@ sys.addaudithook(GUARD.hook)
 
 # Point the app at the test DB and throwaway log/data dirs *before* app.main is imported
 # anywhere (it builds the app and configures logging at import time).
+# Never the real .env (owner/PM 2026-11-27): tests/test.env and the environment only.
+os.environ[NO_ENV_FILE_VAR] = "1"
+for _key, _value in dotenv_values(Path(__file__).with_name("test.env"), encoding="utf-8").items():
+    if _value is not None:
+        os.environ.setdefault(_key, _value)
+# Settings require DATABASE_URL; it is set to the (worker) test URL below anyway.
+os.environ.setdefault("DATABASE_URL", os.environ.get("TEST_DATABASE_URL", ""))
+get_settings.cache_clear()
 _base_settings = get_settings()
 if not _base_settings.test_database_url:
-    pytest.exit("TEST_DATABASE_URL is not set (see .env.example).", returncode=2)
+    pytest.exit("TEST_DATABASE_URL is not set (see tests/test.env).", returncode=2)
 BASE_TEST_DATABASE_URL: str = _base_settings.test_database_url
 TEST_SUFFIX = "_test"
 # The dev DB (`trading_journal`) never ends in `_test`. No equality check against

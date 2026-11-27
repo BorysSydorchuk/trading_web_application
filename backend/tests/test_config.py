@@ -300,3 +300,16 @@ def test_invalid_whisper_bool_rejected(clean_env: pytest.MonkeyPatch, tmp_path: 
     clean_env.setenv("WHISPER_VAD_FILTER", "maybe")
     with pytest.raises(ValidationError, match="whisper_vad_filter"):
         Settings(_env_file=_write_env(tmp_path / ".env", _DB_LINE))
+
+
+def test_tests_never_read_the_real_env_file() -> None:
+    """Owner/PM 2026-11-27: conftest sets TJ_NO_ENV_FILE, get_settings() then reads only the
+    environment (tests/test.env), so a fresh worktree needs no copied .env."""
+    import os
+
+    from app.config import NO_ENV_FILE_VAR, get_settings
+
+    assert os.environ.get(NO_ENV_FILE_VAR) == "1"
+    settings = get_settings()
+    assert settings.anthropic_api_key.get_secret_value() == ""
+    assert (settings.test_database_url or "").endswith("_test")

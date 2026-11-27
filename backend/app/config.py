@@ -19,6 +19,8 @@ from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 # backend/app/config.py -> parents[0]=app, [1]=backend, [2]=repo root
 REPO_ROOT: Path = Path(__file__).resolve().parents[2]
 ENV_FILE: Path = REPO_ROOT / ".env"
+# Set to "1" by tests/conftest.py: the settings never read the real .env (tests/test.env).
+NO_ENV_FILE_VAR = "TJ_NO_ENV_FILE"
 
 LogLevel = Literal["CRITICAL", "ERROR", "WARNING", "INFO", "DEBUG"]
 AnthropicEffort = Literal["low", "medium", "high"]
@@ -192,7 +194,10 @@ def parse_temperatures(value: object) -> tuple[float, ...]:
 
 @lru_cache(maxsize=1)
 def get_settings() -> Settings:
-    """Process-wide settings. Call `get_settings.cache_clear()` to reload."""
+    """Process-wide settings. Call `get_settings.cache_clear()` to reload. With
+    ``TJ_NO_ENV_FILE=1`` (tests) the real .env is never read: environment only."""
+    if os.environ.get(NO_ENV_FILE_VAR) == "1":
+        return Settings(_env_file=None)
     return Settings()
 
 
