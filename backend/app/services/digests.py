@@ -599,13 +599,19 @@ def _created_items(
 
 def _closed_by_day(db: Session) -> list[tuple[date, str, int, Decimal]]:
     """(Brussels close date, currency, counted closed trades, net P&L) of non-archived
-    accounts, one query."""
+    accounts, one query. M8-01: like the created rows (strategy numbers), excluded trades are
+    not counted; their currency still is (the digest cannot be created in two currencies)."""
+    counted = Trade.excluded_from_stats.is_(False)
     day = cast(func.timezone(DEFAULT_TZ, Trade.close_time), Date).label("day")
     rows = db.execute(
-        select(day, Account.currency, func.count(Trade.id), func.sum(Trade.net_pnl))
+        select(
+            day,
+            Account.currency,
+            func.count(Trade.id).filter(counted),
+            func.sum(Trade.net_pnl).filter(counted),
+        )
         .join(Account, Account.id == Trade.account_id)
-        # M8-01: like the created rows (strategy numbers), excluded trades are left out.
-        .where(_not_archived(), _closed(), Trade.excluded_from_stats.is_(False))
+        .where(_not_archived(), _closed())
         .group_by(day, Account.currency)
     )
     return [(d, currency, int(n), total or Decimal(0)) for d, currency, n, total in rows]
@@ -640,7 +646,7 @@ def _virtual_items(
             unviewed=_virtual_unviewed(dm.period_end(kind, start), today, currencies[kind, start]),
         )
         for (kind, start), (count, net) in totals.items()
-        if start <= today and (kind, start) not in created
+        if count > 0 and start <= today and (kind, start) not in created
     ]
 
 

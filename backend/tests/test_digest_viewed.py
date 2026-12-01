@@ -184,6 +184,28 @@ def test_a_two_currency_period_that_cannot_be_created_is_not_counted(
     assert unviewed(client) == 1
 
 
+def test_an_excluded_trade_in_another_currency_also_blocks_creation(
+    client: TestClient,
+    session: Session,
+    week_trade: None,
+    set_now: Callable[[datetime], None],
+) -> None:
+    euro = add_account(session, "Euro", 3)
+    euro.currency = "EUR"
+    session.commit()
+    only = closed(session, euro, IN_WEEK, "10.00", "0.1")
+    old = closed(session, euro, datetime(2026, 10, 6, 10, tzinfo=UTC), "10.00", "0.1")
+    for trade in (only, old):
+        response = client.post(f"/api/trades/{trade.id}/exclude", json={"reason": "тест"})
+        assert response.status_code == 200, response.text
+    set_now(MONDAY)
+
+    assert flags(client)[("weekly", WEEK)] is False
+    assert ("weekly", "2026-10-05") not in flags(client)  # only an excluded trade: no row
+    row = next(i for i in client.get("/api/digests").json()["items"] if i["period_start"] == WEEK)
+    assert (row["trades"], row["net_pnl"]) == (1, "100.00")
+
+
 def test_unknown_digest_is_404(client: TestClient, set_now: Callable[..., None]) -> None:
     assert client.post("/api/digests/999/viewed").status_code == 404
 

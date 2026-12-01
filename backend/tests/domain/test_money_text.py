@@ -122,4 +122,13 @@ def test_sizes_in_journal_texts_are_cut() -> None:
     assert redact_money_and_sizes("торгував на 100K, рахунок 100 000.") == (
         "торгував на [сума], рахунок [сума]."
     )
-    assert redact_money_and_sizes("вхід 26480.5, M5, +2R") == "вхід 26480.5, M5, +2R"
+    assert redact_money_and_sizes("25 тис, 25 тисяч") == "[сума], [сума]"
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["вхід 26480.5, M5, +2R", "RR 1 к 3", "RR 1к3", "от M15 к H1", "на M5 тиск продавців",
+     "EUR: 2 порушення"],
+)  # fmt: skip
+def test_trading_texts_are_kept(text: str) -> None:
+    assert redact_money_and_sizes(text) == text

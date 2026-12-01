@@ -44,7 +44,10 @@ _WORD = (
 _PLURAL = r"(?<!\w)(?:дол+арів|дол+аров|дол+ари|дол+ары|дол+арах|баксів|баксов|dollars|bucks)(?!\w)"
 _SIGN = r"[$€£]"
 # After «USD <number>»: a time, a percent, R, a count of trades or lots is not money.
-_NOT_MONEY = r"(?!\s*(?:[:%]|[RР](?![^\W\d_])|угод|трейд|лот|пункт|піп|пип|pip))"
+_NOT_MONEY = (
+    r"(?!\s*(?:[:%]|[RР](?![^\W\d_])|угод|трейд|лот"
+    r"|порушен|втрат|виграш|збитк|стоп|пункт|піп|пип|pip))"
+)
 _MONEY = re.compile(
     "|".join(
         (
@@ -60,11 +63,17 @@ _MONEY = re.compile(
     ),
     re.IGNORECASE,
 )
-# An account size without a currency: «100K», «25 тис», «рахунок 100 000».
+# An account size without a currency in a text: «100K», «25 тис.», «рахунок 100 000». «к» only
+# right after the digits: «RR 1 к 3» and «M15 к H1» are the Russian preposition.
+_THOUSANDS = r"\s?(?:тис|тыс)(?:\.|(?!\w)|яч\w*)"
 _SIZE = re.compile(
-    r"(?<!\d)\d+(?:[.,]\d+)?\s?(?:[kк](?:\s?(?:usd|eur|gbp))?(?![^\W\d_])"
-    r"|(?:тис|тыс)\w*\.?)"
+    rf"(?<!\d)\d+(?:[.,]\d+)?(?:[kк](?!\w)|{_THOUSANDS})"
     r"|(?<=рахунок )\d(?:[\s.,_'’]?\d){3,}|(?<=рахунку )\d(?:[\s.,_'’]?\d){3,}",
+    re.IGNORECASE,
+)
+# The same in an account name, where a spaced or glued k is a size («10 к», «100K_2step»).
+_NAME_SIZE = re.compile(
+    rf"(?<!\d)\d+(?:[.,]\d+)?(?:\s?[kк](?:\s?(?:usd|eur|gbp))?(?![^\W\d_])|{_THOUSANDS})",
     re.IGNORECASE,
 )
 _LONG_NUMBER = re.compile(r"\d(?:[\s.,_'’]?\d){3,}")
@@ -87,5 +96,5 @@ def redact_money_and_sizes(text: str) -> str:
 
 def strip_sizes(name: str) -> str:
     """An account name without amounts, sizes and long numbers («FTMO100k», «FN 12500»)."""
-    text = _LONG_NUMBER.sub(" ", _SIZE.sub(" ", _MONEY.sub(" ", name)))
+    text = _LONG_NUMBER.sub(" ", _NAME_SIZE.sub(" ", _MONEY.sub(" ", name)))
     return " ".join(text.replace("_", " ").split())
