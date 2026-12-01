@@ -44,8 +44,9 @@ METRIC_ORDER: tuple[str, ...] = (
     "max_drawdown",
     "max_drawdown_pct",
 )
-# Snapshots with this mark have equal-weighted percents (owner rule 2026-12-01); older ones
-# hold percents of the summed account sizes (see ``without_legacy_pct``).
+# Snapshots with this mark have equal-weighted percents and R-based profit factor / best / worst
+# trade (owner rule 2026-12-01); older ones hold percents of the summed account sizes and
+# money-based ones (see ``without_legacy_pct``).
 PCT_BASIS = "equal_weighted"
 PCT_METRICS: tuple[str, ...] = ("net_pnl_pct", "max_drawdown_pct")
 _NO_NORM = dm.NormResult(value=None, norm_mean=None, norm_sd=None, deviation=None)
@@ -129,13 +130,13 @@ def _norm(name: str, value: Decimal | int | None, scope: Scope, inp: SnapshotInp
     }
 
 
-def _trade_ref(trade: dm.DigestTrade | None) -> Json | None:
+def _trade_ref(trade: dm.DigestTrade | None, sizes: Mapping[int, Decimal]) -> Json | None:
     if trade is None:
         return None
     return {
         "trade_id": trade.id,
         "symbol": trade.symbol,
-        "net_pnl": _money(trade.net_pnl),
+        "pnl_pct": _ratio(ew.own_pct(trade, sizes)),
         "r_multiple": _ratio(trade.r_multiple),
         "close_time": _utc(trade.close_time),
     }
@@ -151,8 +152,8 @@ def metric_block(scope: Scope, inp: SnapshotInput) -> Json:
     return {
         "norm_available": scope.norm_available,
         "metrics": values,
-        "best_trade": _trade_ref(metrics.best_trade),
-        "worst_trade": _trade_ref(metrics.worst_trade),
+        "best_trade": _trade_ref(metrics.best_trade, inp.sizes),
+        "worst_trade": _trade_ref(metrics.worst_trade, inp.sizes),
     }
 
 
@@ -247,7 +248,12 @@ def _charts(inp: SnapshotInput) -> Json:
         ],
         "r_exactly_minus_one": dm.r_exactly_minus_one(trades),
         "hour_heatmap": [
-            {"weekday": c.weekday, "hour": c.hour, "trades": c.trades, "net_pnl": _money(c.net_pnl)}
+            {
+                "weekday": c.weekday,
+                "hour": c.hour,
+                "trades": c.trades,
+                "total_r": _ratio(c.total_r),
+            }
             for c in dm.hour_heatmap(trades)
         ],
     }
@@ -282,6 +288,8 @@ def _excluded(inp: SnapshotInput) -> Json:
                 "symbol": e.trade.symbol,
                 "close_time": _utc(e.trade.close_time),
                 "net_pnl": _money(e.trade.net_pnl),
+                "pnl_pct": _ratio(ew.own_pct(e.trade, inp.sizes)),
+                "r_multiple": _ratio(e.trade.r_multiple),
                 "reason": e.reason,
             }
             for e in sorted(inp.excluded, key=lambda e: (e.trade.close_time, e.trade.id))
@@ -364,11 +372,23 @@ def _stored_accounts(metrics: Mapping[str, Any]) -> int:
     return len({row.get("account_id") for row in rows})
 
 
+_EMPTY_METRIC = {"value": None, "norm_mean": None, "norm_sd": None, "deviation": None}
+
+
+def _without_money_ratios(block: Mapping[str, Any]) -> Json:
+    """An old metric block without its money-based profit factor, best and worst trade."""
+    values = _mapping(block.get("metrics"))
+    if "profit_factor" in values:
+        values = {**values, "profit_factor": dict(_EMPTY_METRIC)}
+    return {**block, "metrics": dict(values), "best_trade": None, "worst_trade": None}
+
+
 def without_legacy_pct(metrics: Mapping[str, Any]) -> Json:
     """A stored snapshot as it may be shown or sent to the AI: never a percent of the summed
     account sizes. A snapshot without the ``PCT_BASIS`` mark loses the combined norm of the
     percent metrics and (two or more accounts) the combined percents, until it is recomputed.
-    Per-account blocks were always of the account's own size."""
+    Per-account percents were always of the account's own size. The money-based profit factor,
+    best and worst trade are dropped from every block."""
     shown = dict(metrics)
     if not shown or shown.get("pct_basis") == PCT_BASIS:
         return shown
@@ -378,9 +398,11 @@ def without_legacy_pct(metrics: Mapping[str, Any]) -> Json:
     for name in PCT_METRICS:
         if name in values:
             value = None if several else _mapping(values[name]).get("value")
-            values[name] = {"value": value, "norm_mean": None, "norm_sd": None, "deviation": None}
+            values[name] = {**_EMPTY_METRIC, "value": value}
     if "combined" in shown:
-        shown["combined"] = {**combined, "metrics": values}
+        shown["combined"] = _without_money_ratios({**combined, "metrics": values})
+    if "by_account" in shown:
+        shown["by_account"] = [_without_money_ratios(b) for b in _rows(shown["by_account"])]
     if several and "excluded" in shown:
         shown["excluded"] = {**_mapping(shown["excluded"]), "account_net_pnl_pct": None}
     if "account_pct" in shown:

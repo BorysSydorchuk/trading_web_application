@@ -1,7 +1,7 @@
 import { Card } from '@/components/studio/Card'
 import { SectionHeader } from '@/components/studio/SectionHeader'
 import { formatPct } from '@/features/dashboard/format'
-import { formatR, formatSignedMoney, pnlClass } from '@/features/trades/format'
+import { formatR, pnlClass } from '@/features/trades/format'
 import { useViolationLabel } from '@/features/trades/violations'
 import { uk } from '@/i18n/uk'
 import { cn } from '@/lib/utils'
@@ -15,8 +15,8 @@ const TH = 'px-4 py-2 font-medium whitespace-nowrap'
 const TD = 'px-4 py-1.5 whitespace-nowrap'
 const NUM = `${TD} num text-right`
 
-/** Violations per rule with their signed P&L cost, plus the distinct-trades total line. */
-export function RulesTable({ rules, currency }: { rules: RulesSection; currency: string | null }) {
+/** Violations per rule with their cost in R, plus the distinct-trades total line. */
+export function RulesTable({ rules }: { rules: RulesSection }) {
   const ruleLabel = useViolationLabel()
   return (
     <section aria-labelledby="digest-rules" className="flex flex-col gap-3">
@@ -31,7 +31,7 @@ export function RulesTable({ rules, currency }: { rules: RulesSection; currency:
                 <th scope="col" className={`${TH} text-left`}>{r.rule}</th>
                 <th scope="col" className={`${TH} text-right`}>{r.violations}</th>
                 <th scope="col" className={`${TH} text-right`}>{r.trades}</th>
-                <th scope="col" className={`${TH} text-right`}>{uk.digests.withCurrency(r.pnl, currency)}</th>
+                <th scope="col" className={`${TH} text-right`}>{r.totalR}</th>
               </tr>
             </thead>
             <tbody>
@@ -40,14 +40,14 @@ export function RulesTable({ rules, currency }: { rules: RulesSection; currency:
                   <td className={TD}>{ruleLabel(line.rule_key)}</td>
                   <td className={NUM}>{line.violations}</td>
                   <td className={NUM}>{line.trades}</td>
-                  <td className={cn(NUM, pnlClass(line.pnl))}>{formatSignedMoney(line.pnl)}</td>
+                  <RCell total={line.total_r} n={line.r_n} trades={line.trades} />
                 </tr>
               ))}
               <tr className="border-t border-line bg-track/60 font-medium">
                 <th scope="row" className={`${TD} text-left font-medium`}>{r.total}</th>
                 <td className={NUM}>{EMPTY}</td>
                 <td className={NUM}>{rules.violated_trades}</td>
-                <td className={cn(NUM, pnlClass(rules.violated_pnl))}>{formatSignedMoney(rules.violated_pnl)}</td>
+                <RCell total={rules.violated_total_r} n={rules.violated_r_n} trades={rules.violated_trades} />
               </tr>
             </tbody>
           </table>
@@ -57,8 +57,19 @@ export function RulesTable({ rules, currency }: { rules: RulesSection; currency:
   )
 }
 
+/** Summed R; «—» without a trade with R or in an older digest; «(n/N)» when some trades have no R. */
+function RCell({ total, n, trades }: { total: string | undefined; n: number | undefined; trades: number }) {
+  if (total === undefined || !n) return <td className={NUM}>{EMPTY}</td>
+  return (
+    <td className={cn(NUM, pnlClass(total))}>
+      {formatR(total)}
+      {n < trades && <span className="ml-1 text-xs text-ink-muted">({uk.digests.blocks.rOf(n, trades)})</span>}
+    </td>
+  )
+}
+
 /** Daily / weekly / monthly bias: accuracy of the marked entries and aligned vs counter trades. */
-export function BiasSummary({ bias, currency }: { bias: Partial<Record<BiasScopeName, BiasScope>>; currency: string | null }) {
+export function BiasSummary({ bias }: { bias: Partial<Record<BiasScopeName, BiasScope>> }) {
   return (
     <section aria-labelledby="digest-bias" className="flex flex-col gap-3">
       <SectionHeader id="digest-bias" title={bi.title} />
@@ -66,14 +77,14 @@ export function BiasSummary({ bias, currency }: { bias: Partial<Record<BiasScope
       <div className="grid gap-4 [grid-template-columns:repeat(auto-fit,minmax(min(100%,18rem),1fr))]">
         {BIAS_SCOPES.map((scope) => {
           const data = bias[scope]
-          return data ? <BiasScopeCard key={scope} title={bi.scopes[scope]} scope={data} currency={currency} /> : null
+          return data ? <BiasScopeCard key={scope} title={bi.scopes[scope]} scope={data} /> : null
         })}
       </div>
     </section>
   )
 }
 
-function BiasScopeCard({ title, scope, currency }: { title: string; scope: BiasScope; currency: string | null }) {
+function BiasScopeCard({ title, scope }: { title: string; scope: BiasScope }) {
   const { accuracy } = scope
   return (
     <Card as="article" aria-label={title} className="flex min-w-0 flex-col gap-2 px-5 py-4">
@@ -89,7 +100,6 @@ function BiasScopeCard({ title, scope, currency }: { title: string; scope: BiasS
             <tr>
               <th scope="col" className={`${TH} pl-0 text-left`}>{bi.side}</th>
               <th scope="col" className={`${TH} text-right`}>{bi.trades}</th>
-              <th scope="col" className={`${TH} text-right`}>{uk.digests.withCurrency(bi.netPnl, currency)}</th>
               <th scope="col" className={`${TH} pr-0 text-right`}>{bi.totalR}</th>
             </tr>
           </thead>
@@ -108,8 +118,7 @@ function SideRow({ label, side }: { label: string; side: BiasSide }) {
     <tr className={ROW}>
       <th scope="row" className={`${TD} pl-0 text-left font-normal`}>{label}</th>
       <td className={NUM}>{side.trades}</td>
-      <td className={cn(NUM, pnlClass(side.net_pnl))}>{formatSignedMoney(side.net_pnl)}</td>
-      <td className={`${NUM} pr-0`}>{formatR(side.total_r)}</td>
+      <td className={cn(NUM, 'pr-0', pnlClass(side.total_r))}>{formatR(side.total_r)}</td>
     </tr>
   )
 }

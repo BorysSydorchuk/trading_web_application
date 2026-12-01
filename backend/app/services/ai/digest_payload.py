@@ -23,8 +23,7 @@ MAX_JOURNAL_TEXT_CHARS = 3000
 TRUNCATED_MARK = " […]"
 JOURNAL_TEXT_FIELDS: tuple[str, ...] = ("mistakes", "lesson", "raw_text")
 
-# Metric block values the model reads. profit_factor is left out on purpose: it is a ratio of
-# money sums, so across accounts the bigger account weighs more.
+# Metric block values the model reads (profit_factor is a ratio of R sums, PM 2026-12-01).
 METRICS: tuple[str, ...] = (
     "trades",
     "wins",
@@ -38,6 +37,7 @@ METRICS: tuple[str, ...] = (
     "avg_win_r",
     "avg_loss_r",
     "expectancy_r",
+    "profit_factor",
 )
 _METRIC_KEYS = ("value", "norm_mean", "norm_sd", "deviation", "n")
 _GROUP_KEYS = ("key", "trades", "total_r", "win_rate")
@@ -89,8 +89,10 @@ def _trade_result(trade: TradeTexts) -> Json:
 
 
 def _extremes(trades: Sequence[TradeTexts]) -> Json:
-    """Best and worst trade by % of the trade's own account size."""
-    known = [(t.pnl_pct, t) for t in trades if t.pnl_pct is not None]
+    """Best and worst trade like the digest: by R; no trade with R: by % of its own account."""
+    known = [(t.r_multiple, t) for t in trades if t.r_multiple is not None]
+    if not known:
+        known = [(t.pnl_pct, t) for t in trades if t.pnl_pct is not None]
     if not known:
         return {"best_trade": None, "worst_trade": None}
     best = max(known, key=lambda item: item[0])[1]

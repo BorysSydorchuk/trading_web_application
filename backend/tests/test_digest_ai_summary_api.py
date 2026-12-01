@@ -351,7 +351,7 @@ def test_a_one_off_model_for_the_summary(
 
 MONEY_KEYS = {
     "net_pnl", "pnl", "violated_pnl", "account_net_pnl", "max_drawdown", "cum_pnl", "currency",
-    "balance", "equity", "account_size", "reference_balance", "profit_factor", "excluded",
+    "balance", "equity", "account_size", "reference_balance", "excluded",
     "charts",
 }  # fmt: skip
 

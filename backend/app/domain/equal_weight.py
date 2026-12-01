@@ -86,6 +86,11 @@ def traded_basis(sizes: Mapping[int, Decimal], *groups: Iterable[PctTrade]) -> B
     return basis({**sizes}, sorted(traded)) if traded else None
 
 
+def own_pct(trade: PctTrade, sizes: Mapping[int, Decimal]) -> Decimal | None:
+    """One trade's result in % of its own account's size, unrounded; None without a size."""
+    return total_exact([trade], traded_basis(sizes, [trade]))
+
+
 def ordered[T: PctTrade](trades: Iterable[T]) -> list[T]:
     return sorted(trades, key=lambda t: (t.close_time, t.id))
 

@@ -320,6 +320,8 @@ def test_digest_excluded_block_reconciles_with_the_account(
             "symbol": "XAUUSD",
             "close_time": "2026-11-11T09:00:00Z",
             "net_pnl": "-50.00",
+            "pnl_pct": "-0.5000",
+            "r_multiple": "-0.5000",
             "reason": REASON,
         }
     ]

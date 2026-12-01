@@ -11,20 +11,20 @@ import type { Breakdown } from './types'
 
 const t = uk.digests.breakdowns
 
-function group(key: Breakdown['groups'][number]['key'], trades: number, netPnl: string, totalR: string, winRate: string | null) {
-  return { key, trades, net_pnl: netPnl, total_r: totalR, win_rate: winRate }
+function group(key: Breakdown['groups'][number]['key'], trades: number, totalR: string, winRate: string | null) {
+  return { key, trades, total_r: totalR, win_rate: winRate }
 }
 
 function render(breakdowns: Record<string, Breakdown>) {
   mockApi(http.get('/api/journal-fields', () => HttpResponse.json({ fields: TAXONOMY_FIELDS })))
-  return renderWithProviders(<BreakdownTables breakdowns={breakdowns} currency="USD" />)
+  return renderWithProviders(<BreakdownTables breakdowns={breakdowns} />)
 }
 
 describe('BreakdownTables (M8-04..08)', () => {
-  it('shows weekday and hour as pastel cells, not tables, scaled by P&L', async () => {
+  it('shows weekday and hour as pastel cells, not tables, scaled by R', async () => {
     render({
-      weekday: { kind: 'field', groups: [group(0, 2, '300.00', '3.0000', '100.0000'), group(1, 1, '-30.00', '-0.3000', '0.0000')], coverage: { filled: 3, total: 3 } },
-      hour: { kind: 'field', groups: [group(9, 3, '0.00', '0.0000', null)], coverage: { filled: 3, total: 3 } },
+      weekday: { kind: 'field', groups: [group(0, 2, '3.0000', '100.0000'), group(1, 1, '-0.3000', '0.0000')], coverage: { filled: 3, total: 3 } },
+      hour: { kind: 'field', groups: [group(9, 3, '0.0000', null)], coverage: { filled: 3, total: 3 } },
     })
     const days = await screen.findByRole('article', { name: uk.trades.columns.weekday })
     expect(within(days).queryByRole('table')).not.toBeInTheDocument()
@@ -39,7 +39,7 @@ describe('BreakdownTables (M8-04..08)', () => {
     render({
       poi_types: {
         kind: 'field',
-        groups: [group('fvg_h4', 2, '150.00', '2.0000', '50.0000'), group(null, 1, '-50.00', '-1.0000', '0.0000')],
+        groups: [group('fvg_h4', 2, '2.0000', '50.0000'), group(null, 1, '-1.0000', '0.0000')],
         coverage: { filled: 2, total: 3 },
       },
     })
@@ -54,7 +54,7 @@ describe('BreakdownTables (M8-04..08)', () => {
     render({
       poi_types__combo: {
         kind: 'combination',
-        groups: [group('fvg_h4 + fvg_h1', 1, '100.00', '1.5000', '100.0000'), group('other', 1, '-20.00', '-0.5000', '0.0000')],
+        groups: [group('fvg_h4 + fvg_h1', 1, '1.5000', '100.0000'), group('other', 1, '-0.5000', '0.0000')],
         coverage: { filled: 2, total: 2 },
       },
     })
@@ -64,14 +64,14 @@ describe('BreakdownTables (M8-04..08)', () => {
     expect(within(table).queryByText(t.multiNote)).not.toBeInTheDocument()
   })
 
-  it('renders the H1 × H4 matrix: H1 rows, H4 columns, «N угод · P&L · R · WR», empty cells «—»', async () => {
+  it('renders the H1 × H4 matrix: H1 rows, H4 columns, «N угод · R · WR», empty cells «—»', async () => {
     render({
       h1_context__x__h4_context: {
         kind: 'matrix',
         groups: [
-          group(['flow', 'flow'], 3, '300.00', '4.5000', '66.6667'),
-          group(['range', 'reversal'], 1, '-100.00', '-1.0000', '0.0000'),
-          group(['flow', null], 1, '10.00', '0.2000', '100.0000'),
+          group(['flow', 'flow'], 3, '4.5000', '66.6667'),
+          group(['range', 'reversal'], 1, '-1.0000', '0.0000'),
+          group(['flow', null], 1, '0.2000', '100.0000'),
         ],
         coverage: { filled: 4, total: 5 },
       },
@@ -85,7 +85,7 @@ describe('BreakdownTables (M8-04..08)', () => {
     const range = within(table).getByRole('rowheader', { name: 'Range' }).closest('tr')
     if (!flow || !range) throw new Error('missing matrix rows')
     const flowCells = within(flow).getAllByRole('cell')
-    expect(flowCells[0]).toHaveTextContent(new RegExp(`^${t.matrixTrades(3)} · .*300.* · .*4\\.5.* · 66`))
+    expect(flowCells[0]).toHaveTextContent(new RegExp(`^${t.matrixTrades(3)} · .*4\\.5.* · 66`))
     expect(flowCells[1]).toHaveTextContent(t.matrixEmpty)
     expect(flowCells[2]).toHaveTextContent(t.matrixTrades(1))
     expect(within(range).getAllByRole('cell')[0]).toHaveTextContent(t.matrixEmpty)
@@ -95,7 +95,7 @@ describe('BreakdownTables (M8-04..08)', () => {
   it('shows an old `poi_type` breakdown with the POI field label and option labels', async () => {
     render({
       poi_type: {
-        groups: [group('fvg_h1', 2, '40.00', '1.0000', '50.0000'), group(null, 1, '-10.00', '-0.2000', '0.0000')],
+        groups: [group('fvg_h1', 2, '1.0000', '50.0000'), group(null, 1, '-0.2000', '0.0000')],
         coverage: { filled: 2, total: 3 },
       },
     })
@@ -109,7 +109,7 @@ describe('BreakdownTables (M8-04..08)', () => {
   it('treats a snapshot entry without kind as a field breakdown (old digests)', async () => {
     render({
       entry_model: {
-        groups: [group('qm_m5', 2, '80.00', '1.0000', '50.0000')],
+        groups: [group('qm_m5', 2, '1.0000', '50.0000')],
         coverage: { filled: 2, total: 2 },
       },
     })

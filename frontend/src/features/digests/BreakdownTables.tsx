@@ -2,7 +2,7 @@ import { useMemo } from 'react'
 import { SectionHeader } from '@/components/studio/SectionHeader'
 import { formatPct } from '@/features/dashboard/format'
 import { useJournalFields } from '@/features/trades/api'
-import { formatR, formatSignedMoney, pnlClass, sessionLabel, weekdayLabel } from '@/features/trades/format'
+import { formatR, pnlClass, sessionLabel, weekdayLabel } from '@/features/trades/format'
 import type { JournalField } from '@/features/trades/types'
 import { uk } from '@/i18n/uk'
 import { cn } from '@/lib/utils'
@@ -54,7 +54,7 @@ function journalKeyLabel(field: JournalField | undefined, key: ScalarKey): strin
 }
 
 /** Breakdown tables in the snapshot order (trade fields, analytics journal fields, combinations, matrix). */
-export function BreakdownTables({ breakdowns, currency }: { breakdowns: Record<string, Breakdown>; currency: string | null }) {
+export function BreakdownTables({ breakdowns }: { breakdowns: Record<string, Breakdown> }) {
   const { data } = useJournalFields()
   const fields: FieldMap = useMemo(() => new Map((data?.fields ?? []).map((f) => [f.key, f])), [data])
   const entries = Object.entries(breakdowns)
@@ -64,9 +64,9 @@ export function BreakdownTables({ breakdowns, currency }: { breakdowns: Record<s
       <div className="grid gap-4 lg:grid-cols-2">
         {entries.map(([name, breakdown]) =>
           breakdown.kind === 'matrix' ? (
-            <BreakdownMatrix key={name} name={name} breakdown={breakdown} fields={fields} currency={currency} />
+            <BreakdownMatrix key={name} name={name} breakdown={breakdown} fields={fields} />
           ) : (
-            <BreakdownTable key={name} name={name} breakdown={breakdown} fields={fields} currency={currency} />
+            <BreakdownTable key={name} name={name} breakdown={breakdown} fields={fields} />
           ),
         )}
       </div>
@@ -78,7 +78,6 @@ interface BreakdownTableProps {
   name: string
   breakdown: Breakdown
   fields: FieldMap
-  currency: string | null
 }
 
 interface TableView {
@@ -118,14 +117,14 @@ function tableView(name: string, breakdown: Breakdown, fields: FieldMap): TableV
   }
 }
 
-function BreakdownTable({ name, breakdown, fields, currency }: BreakdownTableProps) {
+function BreakdownTable({ name, breakdown, fields }: BreakdownTableProps) {
   const view = tableView(name, breakdown, fields)
   const label = (key: GroupKey) => {
     if (key === null) return t.notFilled
     return Array.isArray(key) ? key.map((part) => part ?? t.notFilled).join(COMBO_JOIN) : view.label(key as ScalarKey)
   }
   if (TIME_FIELDS.has(name)) {
-    return <TimeBreakdownCard title={view.title} breakdown={breakdown} label={label} currency={currency} />
+    return <TimeBreakdownCard title={view.title} breakdown={breakdown} label={label} />
   }
   return (
     <article aria-label={view.title} className={TITLED_TABLE_CARD}>
@@ -143,7 +142,6 @@ function BreakdownTable({ name, breakdown, fields, currency }: BreakdownTablePro
           <tr>
             <th scope="col" className={`${TH} text-left`}>{t.key}</th>
             <th scope="col" className={`${TH} text-right`}>{t.trades}</th>
-            <th scope="col" className={`${TH} text-right`}>{uk.digests.withCurrency(t.netPnl, currency)}</th>
             <th scope="col" className={`${TH} text-right`}>{t.totalR}</th>
             <th scope="col" className={`${TH} text-right`}>{t.winRate}</th>
           </tr>
@@ -153,8 +151,7 @@ function BreakdownTable({ name, breakdown, fields, currency }: BreakdownTablePro
             <tr key={String(group.key)} className={ROW}>
               <td className={cn(TD, group.key === null && 'text-ink-muted')}>{label(group.key)}</td>
               <td className={NUM}>{group.trades}</td>
-              <td className={cn(NUM, pnlClass(group.net_pnl))}>{formatSignedMoney(group.net_pnl)}</td>
-              <td className={NUM}>{formatR(group.total_r)}</td>
+              <td className={cn(NUM, pnlClass(group.total_r))}>{formatR(group.total_r)}</td>
               <td className={NUM}>{group.win_rate === null ? EMPTY : formatPct(group.win_rate)}</td>
             </tr>
           ))}

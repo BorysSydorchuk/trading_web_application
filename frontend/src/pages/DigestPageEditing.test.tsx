@@ -151,12 +151,14 @@ describe('DigestPage editing', () => {
     expect(await screen.findByText(uk.digests.page.reviewedOn('16.11.2026'))).toBeInTheDocument()
   })
 
-  it('shows the snapshot currency in money headers', async () => {
+  it('shows only % and R in the metric and rules blocks (PM 2026-12-01)', async () => {
     serve()
     render()
     const combined = await screen.findByRole('article', { name: uk.digests.blocks.combined })
-    expect(within(combined).getByText(uk.digests.withCurrency(uk.digests.blocks.metrics.net_pnl, 'USD'))).toBeInTheDocument()
+    expect(within(combined).getByText(uk.digests.blocks.metrics.net_pnl_pct)).toBeInTheDocument()
+    expect(within(combined).queryByText(/(^|[ ,])USD/)).not.toBeInTheDocument()
     const rules = screen.getByRole('table', { name: uk.digests.rules.title })
-    expect(within(rules).getByText(uk.digests.withCurrency(uk.digests.rules.pnl, 'USD'))).toBeInTheDocument()
+    expect(within(rules).getAllByText('−1.00R')).toHaveLength(2)
+    expect(within(rules).queryByText(/USD|P&L/)).not.toBeInTheDocument()
   })
 })

@@ -67,16 +67,24 @@ describe('digest SVG charts', () => {
 
   it('draws heatmap cells with a weekend row only when present', () => {
     const { container } = render(
-      <HourHeatmap cells={[{ weekday: 0, hour: 9, trades: 2, net_pnl: '100.00' }, { weekday: 5, hour: 11, trades: 1, net_pnl: '-20.00' }]} />,
+      <HourHeatmap cells={[{ weekday: 0, hour: 9, trades: 2, total_r: '1.0000' }, { weekday: 5, hour: 11, trades: 1, total_r: '-0.5000' }]} />,
     )
     expect(container.querySelectorAll('[data-cell]')).toHaveLength(2)
-    const best = c.cell(uk.trades.weekdays[0] ?? '', '09', 2, '+100.00')
-    const worst = c.cell(SATURDAY, '11', 1, '−20.00')
+    const best = c.cell(uk.trades.weekdays[0] ?? '', '09', 2, '+1.00R')
+    const worst = c.cell(SATURDAY, '11', 1, '−0.50R')
     expect(screen.getByRole('img', { name: c.heatmapSummary(best, worst) })).toBeInTheDocument()
     expect(screen.getByText(SATURDAY)).toBeInTheDocument()
     expect(screen.queryByText(SUNDAY)).not.toBeInTheDocument()
     expect(container.querySelector('[data-cell="0-9"] rect')).toHaveClass('fill-profit-mid')
     expect(container.querySelector('[data-cell="5-11"] rect')).toHaveClass('fill-loss-mid')
+  })
+
+  it('a heatmap cell without R is neutral; an older digest asks for «Оновити», never money', () => {
+    const { container, unmount } = render(<HourHeatmap cells={[{ weekday: 0, hour: 9, trades: 1, total_r: null }]} />)
+    expect(container.querySelector('[data-cell="0-9"] rect')).toHaveClass('fill-faint')
+    unmount()
+    render(<HourHeatmap cells={[{ weekday: 0, hour: 9, trades: 1 }]} />)
+    expect(screen.getByText(c.heatmapOutdated)).toBeInTheDocument()
   })
 
   it('shows an empty note without data', () => {

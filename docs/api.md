@@ -610,7 +610,7 @@ Trade fields: `symbol` (canonical, e.g. GER40), `session`, `hour` (Brussels hour
 ### Charts data
 - `equity`: per account and combined, points `{time (UTC), cum_pnl, cum_pct}` (2026-12-01; the UI draws `cum_pct`) after each closed trade of the period, starting at 0.
 - `r_distribution`: buckets of 0.5 R from the min to the max R (−∞..−3 and 3..∞ folded into the edge buckets), count per bucket.
-- `hour_heatmap`: weekday (0–4, plus 5/6 if any) × hour → `{trades, net_pnl}`.
+- `hour_heatmap`: weekday (0–4, plus 5/6 if any) × hour → `{trades, total_r}` (2026-12-01; null without R).
 - UI draws them with plain SVG components (no chart library; DECISIONS).
 
 ### Digests API
@@ -1052,3 +1052,4 @@ Per field: the account's own Settings value when set (> 0), else the firm config
 - Snapshot: `pct_basis: "equal_weighted"`; `rules.rules[]` gain `total_r`, `r_n`; `rules` gains `violated_total_r`, `violated_r_n`. A stored snapshot without `pct_basis` is shown (and sent to the AI) with the combined percent norms null and, for two or more accounts, `net_pnl_pct` / `max_drawdown_pct` / `account_net_pnl_pct` null, until «Оновити» or `recompute_digests`.
 - `POST /api/digests/{id}/ai-summary`: input = `app.services.ai.digest_payload` (whitelist: %, R, win rate, counts, texts with currency amounts cut to «[сума]»); no money, balance, equity, size or currency. Never retried for money. `DigestOut.ai_summary_has_money` (bool, computed on read) -> UI «Висновок містить суми в грошах» + «Оновити».
 - `POST /api/digests/{id}/viewed` -> DigestOut; sets `viewed_at` once, only when the period has ended (Brussels); 404 unknown. `GET /api/digests/unviewed` -> `{count}` (closed weeks + months, virtual rows included). `DigestOut.viewed_at`; list items `unviewed: bool`. Generate / recompute never change `viewed_at`.
+- PM 2026-12-01: `profit_factor` = sum of positive R / |sum of negative R|; `best_trade` / `worst_trade` = `{trade_id, symbol, pnl_pct, r_multiple, close_time}` by R; `excluded.items[]` gain `pnl_pct`, `r_multiple`. Older snapshots (no `pct_basis`): `profit_factor`, `best_trade`, `worst_trade` shown as null. The digest UI shows no money.

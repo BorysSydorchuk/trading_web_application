@@ -26,7 +26,7 @@ Response shape pinned here (additions to api.md are marked NEW):
   net_pnl, total_r}, counter: {...}}}``. Weekly digest: daily = pre_london/pre_ny notes inside
   the week, weekly = the week's note, monthly = the note of the month of the period start (NEW).
 - ``charts``: ``{equity: {combined: [{time, cum_pnl}], by_account: [{account_id, points}]},
-  r_distribution: [{lower, upper, count}], hour_heatmap: [{weekday, hour, trades, net_pnl}]}``.
+  r_distribution: [{lower, upper, count}], hour_heatmap: [{weekday, hour, trades, total_r}]}``.
 - Mixed currencies among the accounts that have a trade in the period -> 409 ``mixed_currency``
   (NEW scope decision).
 - Periods with no trades are generated normally (zeros, ``norm_available`` as usual).
@@ -347,7 +347,7 @@ def test_fixture_week_matches_the_hand_calculation(
     assert m["avg_win_r"]["value"] == "2.5000"  # (2+3)/2
     assert m["avg_loss_r"]["value"] == "-1.0000"
     assert m["expectancy_r"]["value"] == "0.6000"  # 3 / 5
-    assert m["profit_factor"]["value"] == "3.0000"  # 600 / 200
+    assert m["profit_factor"]["value"] == "2.5000"  # (2+3) R / (1+1) R
     assert m["max_drawdown"]["value"] == "100.00"
     assert m["net_pnl_pct"]["value"] == "1.5000"  # (2 % + 1 %) / 2, not 400 / 30 000
     assert m["max_drawdown_pct"]["value"] == "0.5000"  # average curve: 1 -> 0.5 %
@@ -359,10 +359,13 @@ def test_best_and_worst_trade_in_the_combined_block(
     block = digest(client)["metrics"]["combined"]
 
     assert block["best_trade"]["trade_id"] == fixture_week["t3"].id
-    assert block["best_trade"]["net_pnl"] == "300.00"
+    assert block["best_trade"]["r_multiple"] == "3.0000"
+    assert block["best_trade"]["pnl_pct"] == "1.5000"  # 300 of its 20 000
+    assert "net_pnl" not in block["best_trade"]
     assert block["best_trade"]["symbol"] == "GER40"
     assert block["worst_trade"]["trade_id"] == fixture_week["t2"].id  # tie with t4: earlier close
-    assert block["worst_trade"]["net_pnl"] == "-100.00"
+    assert block["worst_trade"]["r_multiple"] == "-1.0000"
+    assert block["worst_trade"]["pnl_pct"] == "-1.0000"
 
 
 def test_by_account_blocks_have_their_own_numbers_in_account_order(
@@ -634,7 +637,7 @@ def test_charts_equity_r_distribution_and_heatmap(
     assert sum(buckets.values()) == 5  # t6 has no R
     assert buckets["-1.0000"] == 2 and buckets["3.0000"] == 1  # noqa: PT018
     cells = {(c["weekday"], c["hour"]): c for c in charts["hour_heatmap"]}
-    assert cells[(0, 9)] == {"weekday": 0, "hour": 9, "trades": 1, "net_pnl": "200.00"}
+    assert cells[(0, 9)] == {"weekday": 0, "hour": 9, "trades": 1, "total_r": "2.0000"}
 
 
 def test_mixed_currencies_in_the_period_are_409(

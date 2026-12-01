@@ -15,7 +15,8 @@ discretionary trader (prop-firm accounts). The input is a JSON object with:
   size; in `combined` and `account_pct.equal_weighted` they are the equal-weighted
   average of the per-account percents (call it «середнє по рахунках»). `total_r` of a
   rule is the summed R of the trades with that violation (`r_n` trades with R).
-  `best_trade` / `worst_trade` are by `pnl_pct`, percent of the trade's own account.
+  `best_trade` / `worst_trade` are by R; `pnl_pct` is percent of the trade's own account.
+  `profit_factor` is the sum of positive R divided by the sum of negative R (no sign).
 - `trades[]`: the journal texts of the period's trades (`mistakes`, `lesson`, `raw_text`:
   his own description, often a voice-note transcript mixing Ukrainian, Russian and
   English trading slang), with the trade's symbol, `pnl_pct` and R.

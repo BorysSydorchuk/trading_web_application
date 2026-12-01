@@ -3,7 +3,7 @@
  * U+2212 minus; norms as «норма 62.50 ± 12.50»; dates in Europe/Brussels. No float math on values.
  */
 import { formatMonth, formatPct, formatWeekRange } from '@/features/dashboard/format'
-import { formatR, formatRatio, formatSignedMoney } from '@/features/trades/format'
+import { formatR, formatRatio } from '@/features/trades/format'
 import { uk } from '@/i18n/uk'
 import { formatDecimal, roundDecimal, trimDecimal } from '@/lib/decimal'
 import { addDays, APP_TIME_ZONE, startOfMonth, startOfWeek } from '@/lib/time'
@@ -13,7 +13,6 @@ const EMPTY = uk.common.empty
 const c = uk.digests.charts
 
 const COUNT_METRICS: ReadonlySet<MetricName> = new Set(['trades', 'wins', 'losses', 'breakeven', 'violations'])
-const MONEY_METRICS: ReadonlySet<MetricName> = new Set(['net_pnl', 'max_drawdown'])
 const PCT_METRICS: ReadonlySet<MetricName> = new Set(['net_pnl_pct', 'max_drawdown_pct', 'win_rate'])
 const R_METRICS: ReadonlySet<MetricName> = new Set(['total_r', 'avg_win_r', 'avg_loss_r', 'expectancy_r'])
 
@@ -25,11 +24,10 @@ export function formatNumber2(value: string): string {
   return formatDecimal(roundDecimal(value, 2))
 }
 
-/** A metric value in its own format; money without the currency in tables, signed like P&L columns. */
+/** A metric value in its own format (counts, %, R or a plain ratio). */
 export function formatMetric(name: MetricName, value: MetricValue['value']): string {
   if (value === null) return EMPTY
   if (typeof value === 'number' || COUNT_METRICS.has(name)) return String(value)
-  if (MONEY_METRICS.has(name)) return name === 'net_pnl' ? formatSignedMoney(value) : formatNumber2(value)
   if (PCT_METRICS.has(name)) return formatPct(value)
   if (R_METRICS.has(name)) return formatR(value)
   return formatRatio(value)

@@ -1,9 +1,9 @@
 /**
  * M8-04..08 `matrix` breakdown (`h1_context__x__h4_context`): rows = the first field's values,
- * columns = the second's, each cell «N угод · P&L · R · WR», an empty cell «—».
+ * columns = the second's, each cell «N угод · R · WR», an empty cell «—».
  */
 import { formatPct } from '@/features/dashboard/format'
-import { formatR, formatSignedMoney, pnlClass } from '@/features/trades/format'
+import { formatR, pnlClass } from '@/features/trades/format'
 import { uk } from '@/i18n/uk'
 import { cn } from '@/lib/utils'
 import { optionLabel, orderedValues, type FieldMap } from './breakdownLabels'
@@ -18,7 +18,6 @@ interface BreakdownMatrixProps {
   name: string
   breakdown: Breakdown
   fields: FieldMap
-  currency: string | null
 }
 
 type Part = string | null
@@ -34,7 +33,7 @@ function cellId(row: Part, column: Part): string {
   return JSON.stringify([row, column])
 }
 
-export function BreakdownMatrix({ name, breakdown, fields, currency }: BreakdownMatrixProps) {
+export function BreakdownMatrix({ name, breakdown, fields }: BreakdownMatrixProps) {
   const [rowKey = name, columnKey = ''] = name.split(MATRIX_SEPARATOR)
   const rowField = fields.get(rowKey)
   const columnField = fields.get(columnKey)
@@ -57,7 +56,7 @@ export function BreakdownMatrix({ name, breakdown, fields, currency }: Breakdown
         </span>
       </div>
       <p className="px-4 text-[11px] text-ink-muted">
-        {uk.digests.withCurrency(t.matrixLegend, currency)}
+        {t.matrixLegend}
       </p>
       <div className="overflow-x-auto px-1">
         <table className="w-full text-xs">
@@ -99,9 +98,7 @@ function MatrixCell({ group }: { group: BreakdownGroup | undefined }) {
     <span>
       {t.matrixTrades(group.trades)}
       {' · '}
-      <span className={pnlClass(group.net_pnl)}>{formatSignedMoney(group.net_pnl)}</span>
-      {' · '}
-      {formatR(group.total_r)}
+      <span className={pnlClass(group.total_r)}>{formatR(group.total_r)}</span>
       {' · '}
       {group.win_rate === null ? uk.common.empty : formatPct(group.win_rate)}
     </span>

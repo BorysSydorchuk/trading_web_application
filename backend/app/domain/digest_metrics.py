@@ -9,7 +9,9 @@ Conventions (DECISIONS 2026-11-12):
   belongs to the period of its Brussels close date.
 - Outcome (Borys/PM 2026-11-14): a trade with R and |R| < ``breakeven_r_threshold`` is
   breakeven; otherwise net_pnl > 0 win, < 0 loss, 0 breakeven. Win rate = wins / all trades
-  x 100. Profit factor stays money-based (net_pnl sign).
+  x 100.
+- No money in the ratios (PM 2026-12-01): profit factor = sum of positive R / |sum of negative
+  R|; best / worst trade by R (no trade with R: by % of its own account); heatmap = sum of R.
 - R metrics only over trades with ``r_multiple``; ``r_n`` = trades used.
 - Percent = `app.domain.equal_weight` (owner rule 2026-12-01): per account of its own size;
   several accounts: the equal-weighted average over the accounts with a trade in the period,
@@ -224,7 +226,7 @@ class HeatCell:
     weekday: int
     hour: int
     trades: int
-    net_pnl: Decimal
+    total_r: Decimal | None  # None: no trade of the cell has R
 
 
 # --- periods ---------------------------------------------------------------------------------
@@ -314,19 +316,32 @@ def _max_drawdown(trades: Sequence[DigestTrade]) -> Decimal:
 
 
 def _profit_factor(trades: Sequence[DigestTrade]) -> Decimal | None:
-    gains = sum((t.net_pnl for t in trades if t.net_pnl > 0), ZERO)
-    losses = sum((t.net_pnl for t in trades if t.net_pnl < 0), ZERO)
+    rs = [t.r_multiple for t in trades if t.r_multiple is not None]
+    gains = sum((r for r in rs if r > 0), ZERO)
+    losses = sum((r for r in rs if r < 0), ZERO)
     if losses == 0:
         return None
     return gains / abs(losses)
 
 
-def _best(trades: Sequence[DigestTrade]) -> DigestTrade | None:
-    return min(trades, key=lambda t: (-t.net_pnl, t.close_time, t.id), default=None)
+def _scored(
+    trades: Sequence[DigestTrade], sizes: Mapping[int, Decimal]
+) -> list[tuple[Decimal, DigestTrade]]:
+    """Trades with the value that ranks them: R; without any R, % of the own account."""
+    by_r = [(t.r_multiple, t) for t in trades if t.r_multiple is not None]
+    if by_r:
+        return by_r
+    return [(pct, t) for t in trades if (pct := ew.own_pct(t, sizes)) is not None]
 
 
-def _worst(trades: Sequence[DigestTrade]) -> DigestTrade | None:
-    return min(trades, key=lambda t: (t.net_pnl, t.close_time, t.id), default=None)
+def _best(scored: Sequence[tuple[Decimal, DigestTrade]]) -> DigestTrade | None:
+    ranked = min(scored, key=lambda s: (-s[0], s[1].close_time, s[1].id), default=None)
+    return None if ranked is None else ranked[1]
+
+
+def _worst(scored: Sequence[tuple[Decimal, DigestTrade]]) -> DigestTrade | None:
+    ranked = min(scored, key=lambda s: (s[0], s[1].close_time, s[1].id), default=None)
+    return None if ranked is None else ranked[1]
 
 
 def compute_metrics(
@@ -343,6 +358,7 @@ def compute_metrics(
     total_r = _total_r(with_r)
     net_pnl = sum((t.net_pnl for t in items), ZERO)
     base = ew.traded_basis(account_sizes, items, excluded)
+    scored = _scored(items, account_sizes)
     return DigestMetrics(
         trades=len(items),
         wins=_count(items, "win"),
@@ -360,8 +376,8 @@ def compute_metrics(
         profit_factor=_profit_factor(items),
         max_drawdown=_max_drawdown(items),
         max_drawdown_pct=ew.max_drawdown_exact(items, base),
-        best_trade=_best(items),
-        worst_trade=_worst(items),
+        best_trade=_best(scored),
+        worst_trade=_worst(scored),
     )
 
 
@@ -679,12 +695,17 @@ def r_exactly_minus_one(trades: Iterable[DigestTrade]) -> int:
 
 
 def hour_heatmap(trades: Iterable[DigestTrade]) -> tuple[HeatCell, ...]:
-    cells: dict[tuple[int, int], list[Decimal]] = {}
+    cells: dict[tuple[int, int], list[DigestTrade]] = {}
     for t in trades:
         if t.weekday is None or t.hour is None:
             continue
-        cells.setdefault((t.weekday, t.hour), []).append(t.net_pnl)
+        cells.setdefault((t.weekday, t.hour), []).append(t)
     return tuple(
-        HeatCell(weekday=wd, hour=h, trades=len(pnls), net_pnl=sum(pnls, ZERO))
-        for (wd, h), pnls in sorted(cells.items())
+        HeatCell(
+            weekday=wd,
+            hour=h,
+            trades=len(members),
+            total_r=_total_r(members) if _r_count(members) else None,
+        )
+        for (wd, h), members in sorted(cells.items())
     )

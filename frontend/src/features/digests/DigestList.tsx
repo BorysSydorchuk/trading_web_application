@@ -2,7 +2,7 @@ import { Link } from 'react-router'
 import { Pill } from '@/components/studio/Pill'
 import { dotToneClass } from '@/components/studio/tones'
 import { formatPct } from '@/features/dashboard/format'
-import { formatR, formatSignedMoney, pnlClass } from '@/features/trades/format'
+import { formatR, pnlClass } from '@/features/trades/format'
 import { uk } from '@/i18n/uk'
 import { cn } from '@/lib/utils'
 import { useDigestList } from './api'
@@ -36,7 +36,6 @@ export function DigestList({ kind }: { kind: DigestKind }) {
           <tr>
             <th scope="col" className={`${TH} text-left`}>{col.period}</th>
             <th scope="col" className={`${TH} text-right`}>{col.trades}</th>
-            <th scope="col" className={`${TH} text-right`}>{col.netPnl}</th>
             <th scope="col" className={`${TH} text-right`}>{col.pct}</th>
             <th scope="col" className={`${TH} text-right`}>{col.totalR}</th>
             <th scope="col" className={`${TH} text-right`}>{col.winRate}</th>
@@ -67,7 +66,6 @@ function DigestRow({ item }: { item: DigestListItem }) {
         </Link>
       </td>
       <td className={NUM}>{item.trades}</td>
-      <td className={cn(NUM, pnlClass(item.net_pnl))}>{formatSignedMoney(item.net_pnl)}</td>
       <td className={cn(NUM, item.net_pnl_pct !== null && pnlClass(item.net_pnl_pct))}>
         {item.net_pnl_pct === null ? EMPTY : formatPct(item.net_pnl_pct)}
       </td>

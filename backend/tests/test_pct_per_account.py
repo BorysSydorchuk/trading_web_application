@@ -170,7 +170,11 @@ def test_an_old_snapshot_never_shows_its_size_weighted_percent(
         "deviation": None,
     }
     assert shown["combined"]["metrics"]["net_pnl"]["value"] == "2900.00"  # money is right
-    assert shown["by_account"] == created["metrics"]["by_account"]  # own size: always right
+    for block, fresh in zip(shown["by_account"], created["metrics"]["by_account"], strict=True):
+        assert block["metrics"]["net_pnl_pct"] == fresh["metrics"]["net_pnl_pct"]  # own size
+    for block in (shown["combined"], *shown["by_account"]):  # were money-based
+        assert block["metrics"]["profit_factor"]["value"] is None
+        assert (block["best_trade"], block["worst_trade"]) == (None, None)
     assert shown["account_pct"] == {"accounts": 2, "equal_weighted": "1.0000"}
 
     again = digest(client)  # «Оновити»

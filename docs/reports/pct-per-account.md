@@ -37,9 +37,12 @@ tier L reviewers because it has a migration (`c5a9d2e7b314`) and % math.
 | Digest «Разом по рахунках (з виключеними)» % | `digest_snapshot.py` | **FIXED** |
 | Digest list column «P&L, %» | `services/digests.py` | **FIXED** (reads the same number) |
 | Digest P&L curves | `digest_metrics.py`, `EquityChart.tsx` | **FIXED** (were money; now %) |
+| Digest profit factor | `digest_metrics.py` | **FIXED** (PM 2026-12-01: sum of positive R / \|sum of negative R\|, was money) |
+| Digest best / worst trade | `digest_metrics.py` | **FIXED** (by R, shown in R and % of its own account; no R at all: by %) |
 | Digest R metrics, R distribution, excursions | `digest_metrics.py`, `digest_snapshot.py` | OK (per-trade R) |
 | Digest breakdowns (symbol, session, hour, weekday, journal) | `digest_metrics.py` | OK: R and win rate per trade; no % of size |
-| Digest hour heatmap | `digest_metrics.py` | OK: money and counts only, no % or R |
+| Digest hour heatmap, weekday / hour cells | `digest_metrics.py`, `HourHeatmap.tsx`, `TimeBreakdownCard.tsx` | **FIXED** (sum of R, as it showed a sum; a cell without R is neutral) |
+| Digest money columns and rows (metric blocks, breakdowns, rules, bias, excluded, list) | `features/digests/*` | **FIXED** (not shown; R / % instead; PM: money only in trade details and «Рахунки») |
 | MAE / MFE | `domain/excursion.py`, `services/excursions.py` | OK (own SL distance) |
 | Calculator | `domain/position_size.py` | OK (the chosen account's size) |
 | Journal, Describe, trade details | stored trade values | OK |
@@ -50,8 +53,8 @@ tier L reviewers because it has a migration (`c5a9d2e7b314`) and % math.
 
 - Sent: per-account P&L % and max drawdown %, the equal-weighted average, R, win rate, counts,
   norms of those, bias accuracy, R per rule, journal texts. Not sent: currency, P&L in money,
-  money drawdown, best/worst trade money, balance, equity, sizes, profit factor (a ratio of money
-  sums). Best/worst trade are picked by % of the trade's own account. Currency amounts in the
+  money drawdown, best/worst trade money, balance, equity, sizes. Profit factor is sent (R-based).
+  Best/worst trade are picked by R. Currency amounts in the
   journal texts become «[сума]»; a size in an account name («FN 100K») is cut off.
 - Limit: a bare amount without a currency («втратив 500») in a journal text cannot be told from
   another number; the prompt tells the model to leave it out.
@@ -75,7 +78,10 @@ tier L reviewers because it has a migration (`c5a9d2e7b314`) and % math.
 
 ## Saved digests
 
-Old snapshots hold size-weighted %. Until recomputed, the combined «P&L, %», «Макс. просідання, %»
+Old snapshots hold size-weighted % and a money-based profit factor, best / worst trade and heatmap
+(all hidden until recomputed). `recompute_digests` makes no AI call; `--apply` rewrites `metrics`
+plus `generated_at`, the summary's stale mark and `updated_at` (tested), nothing else. It reads the
+current trades of non-archived accounts, so an account archived since drops out of old digests. Until recomputed, the combined «P&L, %», «Макс. просідання, %»
 and their norms show «—» and the curve asks for «Оновити» (per-account blocks stay). After the
 restart Borys runs once (dry run, then apply; apply takes a pg_dump first):
 
@@ -85,6 +91,7 @@ restart Borys runs once (dry run, then apply; apply takes a pg_dump first):
 ## Assumptions / questions for the PM
 
 1. Item 1 said both lines stay, item 3 removes «% від суми рахунків»: item 3 was followed.
-2. Profit factor, best/worst trade and the money columns of «Усі рахунки» (heatmap, breakdowns)
-   are still money sums (blocks «stay as they are»), so a 100K account weighs more there.
+2. PM answer 2026-12-01: no money in profit factor, best/worst, heatmap; «money stays only in trade
+   details and Settings → Рахунки» was read as: no money anywhere on the digest pages. The Journal
+   table and Describe (per-trade) and the calculator (risk in money is its result) keep it.
 3. Open risk total is now an average over accounts, so it is lower than the former sum.

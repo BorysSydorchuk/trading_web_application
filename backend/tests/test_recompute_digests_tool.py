@@ -192,3 +192,35 @@ def test_main_fails_readably_and_writes_nothing(
     assert "нічого не змінено" in capsys.readouterr().err
     digest = stored(session, weekly["id"])
     assert digest.metrics["combined"]["metrics"]["net_pnl_pct"] == {"value": "7.2879"}
+
+
+def test_apply_makes_no_ai_call_and_rewrites_only_the_numbers(
+    client: TestClient,
+    session: Session,
+    week: dict[str, object],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """PM 2026-12-01: metrics and their bookkeeping (generated_at, the stale mark, updated_at)
+    change; every other column keeps its value and no model call is made."""
+
+    def no_call(*args: object, **kwargs: object) -> None:
+        raise AssertionError("AI call")
+
+    monkeypatch.setattr("app.services.ai.digest_summary.call_model", no_call)
+    monkeypatch.setattr("app.services.ai.extraction.call_model", no_call)
+    weekly = create(client, "weekly", WEEK)
+    _make_old(session, weekly["id"], summary=True)
+    row = stored(session, weekly["id"])
+    row.viewed_at = row.reviewed_at = LATER
+    row.what_to_fix = "ризик"
+    session.commit()
+    session.refresh(row)
+    columns = [c.key for c in row.__table__.columns]
+    before = {key: getattr(row, key) for key in columns}
+
+    run(session, apply=True, now=LATER, out=io.StringIO())
+
+    after = stored(session, weekly["id"])
+    changed = {key for key in columns if getattr(after, key) != before[key]}
+    assert "metrics" in changed
+    assert changed <= {"metrics", "generated_at", "ai_summary_stale_at", "updated_at"}

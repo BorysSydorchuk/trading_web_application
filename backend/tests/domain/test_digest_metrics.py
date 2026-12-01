@@ -67,7 +67,7 @@ Charts
   (close_time, id) order. No trades -> combined == (origin,) and by_account == {}.
 - ``r_distribution(trades) -> tuple[RBucket(lower, upper, count), ...]``: R clamped to [-3, 3],
   bucket lower = floor(r / 0.5) * 0.5, contiguous from min to max bucket, zero buckets kept.
-- ``hour_heatmap(trades) -> tuple[HeatCell(weekday, hour, trades, net_pnl), ...]``, non-empty
+- ``hour_heatmap(trades) -> tuple[HeatCell(weekday, hour, trades, total_r), ...]``, non-empty
   cells only, sorted (weekday, hour), trades with weekday or hour None skipped.
 """
 
@@ -297,8 +297,8 @@ def test_week_win_rate_counts_breakeven_as_not_a_win() -> None:
 
 
 def test_week_profit_factor() -> None:
-    # wins 200 + 300 + 100 + 50 = 650; losses 100 + 100 + 200 = 400
-    assert compute_metrics(week(), SIZES).profit_factor == D("1.625")
+    # R: 2 + 3 + 1 = 6; |-1 -1 -2| = 4 (money would be 650 / 400)
+    assert compute_metrics(week(), SIZES).profit_factor == D("1.5")
 
 
 def test_profit_factor_none_without_a_loss_and_zero_without_a_win() -> None:
@@ -339,13 +339,13 @@ def test_max_drawdown_orders_equal_close_times_by_id() -> None:
 
 def test_best_and_worst_trade() -> None:
     m = compute_metrics(week(), SIZES)
-    assert m.best_trade is not None and m.best_trade.id == 3  # +300  # noqa: PT018
-    assert m.worst_trade is not None and m.worst_trade.id == 7  # -200  # noqa: PT018
+    assert m.best_trade is not None and m.best_trade.id == 3  # +3R  # noqa: PT018
+    assert m.worst_trade is not None and m.worst_trade.id == 7  # -2R  # noqa: PT018
 
 
 def test_best_and_worst_ties_go_to_the_earlier_close() -> None:
     trades = [
-        trade(5, "300", when=utc(3, 4, 9)),
+        trade(5, "300", when=utc(3, 4, 9)),  # no R anywhere: ranked by % of the account
         trade(6, "300", when=utc(3, 3, 9)),  # earlier close wins the best tie
         trade(7, "-200", when=utc(3, 5, 9)),
         trade(8, "-200", when=utc(3, 2, 9)),  # earlier close wins the worst tie
@@ -772,18 +772,18 @@ def test_r_distribution_without_r_is_empty() -> None:
 
 def test_hour_heatmap_cells_sorted_and_skipping_unknown_slots() -> None:
     trades = [
-        trade(1, "10", hour=9, weekday=0),
-        trade(2, "-4", hour=9, weekday=0),
-        trade(3, "7", hour=14, weekday=0),
-        trade(4, "20", hour=9, weekday=2),
+        trade(1, "10", "1", hour=9, weekday=0),
+        trade(2, "-4000", "-0.4", hour=9, weekday=0),
+        trade(3, "7", None, hour=14, weekday=0),  # no R: the cell has no value
+        trade(4, "20", "2", hour=9, weekday=2),
         trade(5, "99", hour=None, weekday=1),
         trade(6, "99", hour=9, weekday=None),
     ]
     cells = hour_heatmap(trades)
-    assert [(c.weekday, c.hour, c.trades, c.net_pnl) for c in cells] == [
-        (0, 9, 2, D("6")),
-        (0, 14, 1, D("7")),
-        (2, 9, 1, D("20")),
+    assert [(c.weekday, c.hour, c.trades, c.total_r) for c in cells] == [
+        (0, 9, 2, D("0.6")),
+        (0, 14, 1, None),
+        (2, 9, 1, D("2")),
     ]
     assert hour_heatmap([]) == ()
 
@@ -887,3 +887,35 @@ def test_rule_lines_carry_the_r_of_their_trades() -> None:
     [line] = section.rules
     assert (line.total_r, line.r_n) == (D("-1"), 1)
     assert (section.violated_total_r, section.violated_r_n) == (D("-1"), 1)
+
+
+# --- no money in profit factor, best and worst trade (PM 2026-12-01) --------------------------
+
+
+def test_profit_factor_and_best_worst_ignore_the_account_size() -> None:
+    trades = [
+        trade(1, "300", "3", when=utc(3, 2, 9), account=1),  # 10K: +3R, +3 %
+        trade(2, "2000", "2", when=utc(3, 2, 10), account=2),  # 100K: +2R, +2 %, more money
+        trade(3, "-200", "-2", when=utc(3, 3, 9), account=1),
+        trade(4, "-1000", "-1", when=utc(3, 3, 10), account=2),
+        trade(5, "-9000", None, when=utc(3, 3, 11), account=2),  # no R: not ranked, not counted
+    ]
+    m = compute_metrics(trades, SMALL_AND_BIG)
+    assert m.profit_factor == D("5") / D("3")
+    assert m.best_trade is not None
+    assert m.worst_trade is not None
+    assert (m.best_trade.id, m.worst_trade.id) == (1, 3)
+
+
+def test_best_and_worst_without_any_r_are_by_percent_of_the_own_account() -> None:
+    trades = [
+        trade(1, "300", account=1),  # +3 %
+        trade(2, "2000", account=2),  # +2 %
+        trade(3, "-200", account=1),  # -2 %
+        trade(4, "-1000", account=2),  # -1 %
+    ]
+    m = compute_metrics(trades, SMALL_AND_BIG)
+    assert m.best_trade is not None
+    assert m.worst_trade is not None
+    assert (m.best_trade.id, m.worst_trade.id) == (1, 3)
+    assert m.profit_factor is None
