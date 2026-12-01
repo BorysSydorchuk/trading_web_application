@@ -314,6 +314,17 @@ def test_a_period_with_only_excluded_trades_has_no_strategy_percent(
     assert metrics["account_pct"] == {"accounts": 1, "equal_weighted": "-1.0000"}
 
 
+def test_drawdown_leaves_out_an_account_with_only_excluded_trades(
+    client: TestClient, session: Session, pair: tuple[Account, Account]
+) -> None:
+    closed(session, pair[0], TUESDAY, "-100.00", "-1.0")
+    _exclude(client, closed(session, pair[1], TUESDAY.replace(hour=11), "-500.00", "-0.5"))
+
+    metrics = digest(client)["metrics"]["combined"]["metrics"]
+
+    assert metrics["max_drawdown_pct"]["value"] == "1.0000"  # 0.5 with the account as 0 %
+
+
 def test_the_norm_leaves_out_an_account_with_only_excluded_trades(
     client: TestClient, session: Session, pair: tuple[Account, Account]
 ) -> None:

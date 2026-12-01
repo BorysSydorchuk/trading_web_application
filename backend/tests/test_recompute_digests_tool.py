@@ -314,7 +314,11 @@ def test_missing_leaves_the_badge_of_a_new_period_alone(
 
 
 def test_missing_skips_a_period_in_two_currencies(
-    client: TestClient, session: Session, account: Account, week: dict[str, object]
+    client: TestClient,
+    session: Session,
+    account: Account,
+    week: dict[str, object],
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     euro = add_account(session, "Euro", 9)
     euro.currency = "EUR"
@@ -323,6 +327,7 @@ def test_missing_skips_a_period_in_two_currencies(
     run(session, apply=True, now=DECEMBER, out=io.StringIO(), missing=True)
     # November mixes USD and EUR; both weeks have one currency
     assert set(_rows(session)) == {("weekly", "2026-11-02"), ("weekly", WEEK)}
+    assert "Digest monthly 2026-11-01 skipped: two currencies" in caplog.text
 
 
 def test_main_passes_missing_to_the_run(

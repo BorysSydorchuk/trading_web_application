@@ -68,7 +68,7 @@ tier L reviewers because it has a migration (`c5a9d2e7b314`) and % math.
 
 - `digests.viewed_at`, one row per period. `POST /api/digests/{id}/viewed` sets it on the first
   opening after the period ended (Brussels); opening a still running week does not count.
-  Regenerate, exclusion recompute and `recompute_digests` never touch it.
+  Regenerate, exclusion recompute and `recompute_digests` never touch it (`--missing` sets it on the old rows it creates).
 - Badge = closed weeks + months not opened, including closed periods with trades whose digest is
   not created yet (it is created on opening).
 - Migration: digests generated or reviewed after their period ended are marked viewed (a row
