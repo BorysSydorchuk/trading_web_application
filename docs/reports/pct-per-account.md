@@ -8,7 +8,8 @@ tier L reviewers because it has a migration (`c5a9d2e7b314`) and % math.
 - One account: P&L % = P&L / that account's own size. Trade R = net result / that trade's initial
   risk (initial SL distance x volume, in that account's money).
 - «Усі рахунки»: % = average of the per-account % («середнє по рахунках»), N = accounts with a
-  closed trade in the period (excluded trades included). Never total P&L / sum of sizes. Curves =
+  closed trade in the period (excluded trades included; digest strategy numbers: only accounts with
+  a counted trade, PM 2026-12-01 follow-up). Never total P&L / sum of sizes. Curves =
   average of the per-account cumulative %. R = sum or mean of per-trade R, as each metric says.
 - One helper: `backend/app/domain/equal_weight.py`. The size-weighted helper `period_base.py` is
   deleted, so nothing can call it.

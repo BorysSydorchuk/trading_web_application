@@ -54,16 +54,11 @@ _NO_NORM = dm.NormResult(value=None, norm_mean=None, norm_sd=None, deviation=Non
 
 @dataclass(frozen=True)
 class Scope:
-    """One metric block: the period's trades, the norm window trades and availability.
-
-    ``excluded`` / ``window_excluded``: the M8-01 excluded trades of the same accounts in the
-    period / norm window; they only widen the percent basis (app.domain.equal_weight)."""
+    """One metric block: the period's counted trades, the norm window ones and availability."""
 
     period: Sequence[dm.DigestTrade]
     window: Sequence[dm.DigestTrade]
     norm_available: bool
-    excluded: Sequence[dm.DigestTrade] = ()
-    window_excluded: Sequence[dm.DigestTrade] = ()
 
 
 @dataclass(frozen=True)
@@ -119,7 +114,7 @@ def _norm_number(name: str, raw: Decimal | None) -> str | None:
 def _norm(name: str, value: Decimal | int | None, scope: Scope, inp: SnapshotInput) -> Json:
     result = _NO_NORM
     if scope.norm_available and name in dm.NORM_METRICS:
-        series = dm.metric_series(scope.window, inp.kind, inp.sizes, name, scope.window_excluded)
+        series = dm.metric_series(scope.window, inp.kind, inp.sizes, name)
         current = None if value is None else Decimal(value)
         result = dm.norm_deviation(name, current, series, inp.sigma)
     return {
@@ -143,7 +138,7 @@ def _trade_ref(trade: dm.DigestTrade | None, sizes: Mapping[int, Decimal]) -> Js
 
 
 def metric_block(scope: Scope, inp: SnapshotInput) -> Json:
-    metrics = dm.compute_metrics(scope.period, inp.sizes, scope.excluded)
+    metrics = dm.compute_metrics(scope.period, inp.sizes)
     values: Json = {}
     for name in METRIC_ORDER:
         raw: Decimal | int | None = getattr(metrics, name)
@@ -235,7 +230,7 @@ def _points(points: Sequence[dm.EquityPoint]) -> list[Json]:
 
 def _charts(inp: SnapshotInput) -> Json:
     trades = inp.combined.period
-    curves = dm.equity_curves(trades, inp.start, inp.sizes, inp.combined.excluded)
+    curves = dm.equity_curves(trades, inp.start, inp.sizes)
     return {
         "equity": {
             "combined": _points(curves.combined),

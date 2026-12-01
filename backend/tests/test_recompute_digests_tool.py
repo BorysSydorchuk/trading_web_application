@@ -14,8 +14,10 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.models import Account, Digest
 from app.tools import migrate, recompute_digests
 from app.tools.recompute_digests import run, take_backup
 from tests.test_digest_recompute import MONTH, WEEK, create, stored
@@ -27,6 +29,7 @@ from tests.test_trade_exclusion import (  # noqa: F401  (fixtures)
     session,
     week,
 )
+from tests.test_trades_api import add_account
 
 LATER = datetime(2026, 11, 20, 17, 0, tzinfo=UTC)
 
@@ -224,3 +227,116 @@ def test_apply_makes_no_ai_call_and_rewrites_only_the_numbers(
     changed = {key for key in columns if getattr(after, key) != before[key]}
     assert "metrics" in changed
     assert changed <= {"metrics", "generated_at", "ai_summary_stale_at", "updated_at"}
+
+
+# --- --missing: digests of closed periods without one (PM 2026-12-01) --------------------------
+
+# The `week` fixture trades are in WEEK / MONTH; on 1 December both are closed.
+DECEMBER = datetime(2026, 12, 1, 21, 0, tzinfo=UTC)
+
+
+def _rows(session: Session) -> dict[tuple[str, str], Digest]:
+    session.expire_all()
+    rows = session.scalars(select(Digest)).all()
+    return {(d.kind, d.period_start.isoformat()): d for d in rows}
+
+
+def test_missing_creates_only_closed_periods_numbers_only_and_viewed(
+    client: TestClient,
+    session: Session,
+    account: Account,
+    week: dict[str, object],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def no_call(*args: object, **kwargs: object) -> None:
+        raise AssertionError("AI call")
+
+    monkeypatch.setattr("app.services.ai.digest_summary.call_model", no_call)
+    monkeypatch.setattr("app.services.ai.extraction.call_model", no_call)
+    closed(session, account, datetime(2026, 10, 28, 10, tzinfo=UTC), "50.00", "0.5")
+    closed(session, account, datetime(2026, 12, 1, 10, tzinfo=UTC), "10.00", "0.1")  # running
+    weekly = create(client, "weekly", WEEK)
+    fresh = dict(stored(session, weekly["id"]).metrics)
+    out = io.StringIO()
+
+    run(session, apply=True, now=DECEMBER, out=out, missing=True)
+
+    rows = _rows(session)
+    assert set(rows) == {
+        ("monthly", "2026-10-01"),
+        ("weekly", "2026-10-26"),
+        ("monthly", MONTH),
+        ("weekly", WEEK),
+    }
+    assert rows["weekly", WEEK].id == weekly["id"]
+    assert rows["weekly", WEEK].metrics == fresh
+    made = rows["weekly", "2026-10-26"]
+    assert (made.generated_at, made.viewed_at) == (DECEMBER, DECEMBER)
+    assert (made.ai_summary, made.what_worked, made.reviewed_at) == (None, None, None)
+    assert made.period_end.isoformat() == "2026-11-01"
+    assert made.metrics["combined"]["metrics"]["net_pnl_pct"]["value"] == "0.5000"
+    assert rows["weekly", WEEK].viewed_at is None  # an existing digest keeps its state
+    assert "створено: 3 (застосовано)" in out.getvalue()
+    assert "weekly 2026-10-26..2026-11-01: угод 1" in out.getvalue()
+
+    again = io.StringIO()
+    run(session, apply=True, now=DECEMBER, out=again, missing=True)
+    assert "створено: 0" in again.getvalue()
+
+
+def test_missing_dry_run_and_a_plain_run_create_nothing(
+    client: TestClient, session: Session, week: dict[str, object]
+) -> None:
+    out = io.StringIO()
+    run(session, apply=False, now=DECEMBER, out=out, missing=True)
+    assert _rows(session) == {}
+    assert "створено: 2 (пробний запуск, нічого не змінено)" in out.getvalue()
+
+    run(session, apply=True, now=DECEMBER, out=io.StringIO())
+    assert _rows(session) == {}
+
+
+def test_missing_leaves_the_badge_of_a_new_period_alone(
+    client: TestClient, session: Session, account: Account
+) -> None:
+    """A closed week after the badge started, not opened yet: created, but still unviewed."""
+    closed(session, account, datetime(2026, 12, 2, 10, tzinfo=UTC), "10.00", "0.1")
+    run(
+        session,
+        apply=True,
+        now=datetime(2026, 12, 7, 8, tzinfo=UTC),
+        out=io.StringIO(),
+        missing=True,
+    )
+    rows = _rows(session)
+    assert set(rows) == {("weekly", "2026-11-30")}
+    assert rows["weekly", "2026-11-30"].viewed_at is None
+
+
+def test_missing_skips_a_period_in_two_currencies(
+    client: TestClient, session: Session, account: Account, week: dict[str, object]
+) -> None:
+    euro = add_account(session, "Euro", 9)
+    euro.currency = "EUR"
+    session.commit()
+    closed(session, euro, datetime(2026, 11, 3, 10, tzinfo=UTC), "10.00", "0.1")
+    run(session, apply=True, now=DECEMBER, out=io.StringIO(), missing=True)
+    # November mixes USD and EUR; both weeks have one currency
+    assert set(_rows(session)) == {("weekly", "2026-11-02"), ("weekly", WEEK)}
+
+
+def test_main_passes_missing_to_the_run(
+    client: TestClient,
+    session: Session,
+    week: dict[str, object],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    seen: list[object] = []
+    monkeypatch.setattr(recompute_digests, "setup_logging", lambda *_: Path("x.log"))
+    monkeypatch.setattr(
+        recompute_digests, "run", lambda *_, **kw: seen.append((kw["apply"], kw["missing"]))
+    )
+    assert recompute_digests.main(["--missing"]) == 0
+    assert recompute_digests.main(["--apply"]) == 0
+    assert seen == [(False, True), (True, False)]

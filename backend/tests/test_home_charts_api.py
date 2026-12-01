@@ -190,7 +190,7 @@ def test_home_month_equals_the_digest_month_for_the_same_selection(
 
     combined = metrics["combined"]["metrics"]
     assert combined["net_pnl"]["value"] == "1457.57"  # strategy money
-    assert combined["net_pnl_pct"]["value"] == "4.8586"  # (10 + 4.5757 + 0) / 3 accounts
+    assert combined["net_pnl_pct"]["value"] == "7.2879"  # (10 + 4.5757) / 2: not the third
     excluded = metrics["excluded"]
     assert (excluded["account_net_pnl"], excluded["account_net_pnl_pct"]) == (
         "1443.62",

@@ -61,8 +61,8 @@ def test_total_is_the_last_point_of_the_curve_and_the_average() -> None:
     assert ew.max_drawdown_exact(trades, None) is None
 
 
-def test_traded_basis_counts_every_group_and_is_none_without_trades() -> None:
-    base = ew.traded_basis(SIZES, [_t(1, 1, "100")], [_t(2, 2, "0")])
+def test_traded_basis_counts_every_account_and_is_none_without_trades() -> None:
+    base = ew.traded_basis(SIZES, [_t(1, 1, "100"), _t(2, 2, "0")])
     assert base is not None
     assert set(base.sizes) == {1, 2}
     assert ew.traded_basis(SIZES, []) is None
