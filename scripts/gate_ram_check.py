@@ -91,17 +91,17 @@ def wait_for_memory(
         if free >= need:
             workers = FULL_WORKERS if free >= FULL_FREE_GB else LOW_WORKERS
             say(
-                f"[gate] Free RAM {free:.1f} GB (minimum {need:.1f} GB, {FULL_WORKERS} workers "
+                f"[gate] Free RAM {free:.2f} GB (minimum {need:.1f} GB, {FULL_WORKERS} workers "
                 f"from {FULL_FREE_GB:.1f} GB): starting with {workers}."
             )
             return workers
         if waited >= budget:
             say(
-                f"[gate] NOT STARTED: free RAM {free:.1f} GB is under {need:.1f} GB after waiting "
+                f"[gate] NOT STARTED: free RAM {free:.2f} GB is under {need:.1f} GB after waiting "
                 f"{waited / 60:.0f} min. Free memory (close heavy apps) and run make check again."
             )
             return None
-        say(f"[gate] Free RAM {free:.1f} GB is under {need:.1f} GB: re-checking in {RECHECK_S} s.")
+        say(f"[gate] Free RAM {free:.2f} GB is under {need:.1f} GB: re-checking in {RECHECK_S} s.")
         sleep(RECHECK_S)
         waited += RECHECK_S
 

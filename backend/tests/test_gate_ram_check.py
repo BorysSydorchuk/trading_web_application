@@ -44,7 +44,7 @@ def test_enough_free_ram_starts_at_once() -> None:
     workers, slept, said = _run([5.2])
     assert workers == 2
     assert slept == []
-    assert "5.2 GB" in said[0]
+    assert "5.20 GB" in said[0]
 
 
 @pytest.mark.parametrize(("free", "expected"), [(3.0, 2), (2.99, 1), (2.5, 1), (2.0, 1), (16.0, 2)])
@@ -68,7 +68,7 @@ def test_low_ram_for_ten_minutes_reports_instead_of_starting() -> None:
     assert workers is None
     assert sum(slept) == gate.WAIT_S
     assert said[-1].startswith("[gate] NOT STARTED")
-    assert "1.5 GB" in said[-1]
+    assert "1.50 GB" in said[-1]
 
 
 def test_unknown_ram_does_not_block_the_gate() -> None:
