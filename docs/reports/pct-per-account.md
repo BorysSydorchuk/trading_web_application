@@ -97,3 +97,12 @@ restart Borys runs once (dry run, then apply; apply takes a pg_dump first):
    details and Settings → Рахунки» was read as: no money anywhere on the digest pages. The Journal
    table and Describe (per-trade) and the calculator (risk in money is its result) keep it.
 3. Open risk total is now an average over accounts, so it is lower than the former sum.
+
+## Known issues
+
+- If an archived account has another currency than an account that traded in the same period, that
+  period answers 409 `mixed_currency` («Оновити», exclude / include, and `recompute_digests`, which
+  then writes nothing). The dry run shows it safely.
+- Archived demo / test accounts with trades come back into past digests and the norm; a trade that
+  should not count can be excluded.
+- A past Home range hides accounts archived since, so it can differ from the digest.
