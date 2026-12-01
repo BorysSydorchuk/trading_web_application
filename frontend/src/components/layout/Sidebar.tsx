@@ -2,6 +2,7 @@ import { useCallback } from 'react'
 import { NavLink, useNavigate } from 'react-router'
 import { navItems } from '@/app/nav'
 import { biasReminderCount, useBiasStatus } from '@/features/bias/api'
+import { useUnviewedDigests } from '@/features/digests/api'
 import { pendingCount, useInboxCounts, type InboxCounts } from '@/features/inbox/api'
 import { useNewTradeNotifications } from '@/features/inbox/notifications'
 import { useRefreshTradesOnInboxChange } from '@/features/trades/api'
@@ -10,6 +11,7 @@ import { uk } from '@/i18n/uk'
 import { cn } from '@/lib/utils'
 
 const INBOX_PATH = '/inbox'
+const DIGESTS_PATH = '/digests'
 /** Count badges: loss-soft pill (Pill tone="loss"), pushed to the right edge of the nav item. */
 const BADGE_CLASS = 'ml-auto px-2 py-px leading-4'
 
@@ -58,6 +60,7 @@ export function Sidebar() {
                 {reminders}
               </Pill>
             )}
+            {to === DIGESTS_PATH && <DigestsBadge />}
             {to === '/bias' && bias.isError && (
               <span role="status" className="ml-auto text-xs" title={uk.bias.status.loadError} aria-label={uk.bias.status.loadError}>
                 {uk.bias.status.unavailable}
@@ -67,6 +70,27 @@ export function Sidebar() {
         ))}
       </nav>
     </aside>
+  )
+}
+
+/** Closed weeks/months not opened yet: lavender (red is for money and risk). Hidden at zero. */
+function DigestsBadge() {
+  const { data, isError } = useUnviewedDigests()
+  const t = uk.digests.unviewed
+  if (isError) {
+    return (
+      <span role="status" className="ml-auto text-xs" title={t.loadError} aria-label={t.loadError}>
+        {t.unavailable}
+      </span>
+    )
+  }
+  // `!count` also covers an answer without the number (an older backend): no badge, never «undefined».
+  if (!data?.count) return null
+  const label = t.badge(data.count)
+  return (
+    <Pill tone="accent" mono title={label} aria-label={label} className={cn(BADGE_CLASS, 'border border-lavender-ring')}>
+      {data.count}
+    </Pill>
   )
 }
 

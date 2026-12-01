@@ -49,7 +49,6 @@ def test_equity_and_daily_pnl_match_the_digest_account_pnl(
         ("2026-11-11", "-50.00", 1),
         ("2026-11-12", "100.00", 2),
     ]
-    assert data["account_size"] == "10000.00"
     assert data["equity"][-1]["cum_pct"] == "0.5000"
     assert (data["currency"], data["trades"], data["rolling_window"]) == ("USD", 3, 20)
 
@@ -81,11 +80,8 @@ def test_one_account_and_percent_of_its_size(
     other = add_account(session, "Beta", 2, reference_balance="5000.00")
     closed(session, other, TODAY, "-25.00", "-0.25")
 
-    every = charts(client)
     beta = charts(client, account_id=other.id)
 
-    assert every["account_size"] == "15000.00"  # both accounts traded in the range
-    assert beta["account_size"] == "5000.00"
     assert beta["equity"][-1]["cum_pnl"] == "-25.00"
     assert beta["equity"][-1]["cum_pct"] == "-0.5000"
 
@@ -141,7 +137,6 @@ def test_a_traded_account_without_a_usable_size_gives_no_percent(
 
     data = charts(client)
 
-    assert data["account_size"] is None
     assert data["equity"][-1]["cum_pct"] is None
     assert data["equity"][-1]["cum_pnl"] == "25.00"
 
@@ -195,13 +190,12 @@ def test_home_month_equals_the_digest_month_for_the_same_selection(
 
     combined = metrics["combined"]["metrics"]
     assert combined["net_pnl"]["value"] == "1457.57"  # strategy money
-    assert combined["net_pnl_pct"]["value"] == "4.8586"  # / 30000 (3 accounts traded)
+    assert combined["net_pnl_pct"]["value"] == "4.8586"  # (10 + 4.5757 + 0) / 3 accounts
     excluded = metrics["excluded"]
     assert (excluded["account_net_pnl"], excluded["account_net_pnl_pct"]) == (
         "1443.62",
         "4.8121",
     )
-    assert every["account_size"] == "30000.00"
     last = every["equity"][-1]
     assert (last["cum_pnl"], last["cum_pct"]) == (
         excluded["account_net_pnl"],

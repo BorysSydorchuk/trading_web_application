@@ -1,7 +1,8 @@
 import { Link } from 'react-router'
 import { Pill } from '@/components/studio/Pill'
+import { dotToneClass } from '@/components/studio/tones'
 import { formatPct } from '@/features/dashboard/format'
-import { formatR, formatSignedMoney, pnlClass } from '@/features/trades/format'
+import { formatR, pnlClass } from '@/features/trades/format'
 import { uk } from '@/i18n/uk'
 import { cn } from '@/lib/utils'
 import { useDigestList } from './api'
@@ -35,7 +36,6 @@ export function DigestList({ kind }: { kind: DigestKind }) {
           <tr>
             <th scope="col" className={`${TH} text-left`}>{col.period}</th>
             <th scope="col" className={`${TH} text-right`}>{col.trades}</th>
-            <th scope="col" className={`${TH} text-right`}>{col.netPnl}</th>
             <th scope="col" className={`${TH} text-right`}>{col.pct}</th>
             <th scope="col" className={`${TH} text-right`}>{col.totalR}</th>
             <th scope="col" className={`${TH} text-right`}>{col.winRate}</th>
@@ -56,12 +56,16 @@ function DigestRow({ item }: { item: DigestListItem }) {
   return (
     <tr data-virtual={item.id === null ? 'true' : undefined} className={cn(ROW, 'hover:bg-page')}>
       <td className={TD}>
+        <span className="mr-2 inline-flex size-2 align-middle">
+          {item.unviewed && (
+            <span role="img" aria-label={l.unviewed} title={l.unviewed} className={cn('size-2 rounded-full', dotToneClass.accent)} />
+          )}
+        </span>
         <Link to={digestPagePath(item.kind, item.period_start)} className="rounded-sm font-semibold text-ink underline-offset-2 outline-none hover:underline focus-visible:ring-[3px] focus-visible:ring-ring">
           {formatPeriod(item.kind, item.period_start)}
         </Link>
       </td>
       <td className={NUM}>{item.trades}</td>
-      <td className={cn(NUM, pnlClass(item.net_pnl))}>{formatSignedMoney(item.net_pnl)}</td>
       <td className={cn(NUM, item.net_pnl_pct !== null && pnlClass(item.net_pnl_pct))}>
         {item.net_pnl_pct === null ? EMPTY : formatPct(item.net_pnl_pct)}
       </td>

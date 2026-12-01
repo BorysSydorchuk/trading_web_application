@@ -80,8 +80,8 @@ def test_metrics_count_small_r_trades_as_breakeven() -> None:
     assert m.win_rate == D(25)  # 1 / 4 trades
     assert m.avg_win_r == D("1.0")
     assert m.avg_loss_r == D("-1.0")  # the -0.05R breakeven is not averaged in
-    # profit factor stays money-based: 100 / (100 + 5)
-    assert m.profit_factor == D("100") / D("105")
+    # profit factor by R (PM 2026-12-01): 1 / (1 + 0.05)
+    assert m.profit_factor == D("1") / D("1.05")
 
 
 def test_breakdown_win_rate_uses_the_same_rule() -> None:

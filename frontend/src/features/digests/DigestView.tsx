@@ -6,7 +6,7 @@ import { uk } from '@/i18n/uk'
 import { formatDateTimeBrussels } from '@/lib/time'
 import { AccountPctLine } from './AccountPctLine'
 import { AiSummarySection } from './AiSummarySection'
-import { useRegenerateDigest } from './api'
+import { useRegenerateDigest, useReportViewed } from './api'
 import { BreakdownTables } from './BreakdownTables'
 import { DigestCharts } from './charts/DigestCharts'
 import { AccountTotalLine, ExcludedTrades } from './ExcludedTrades'
@@ -24,6 +24,7 @@ const p = uk.digests.page
 export function DigestView({ digest }: { digest: Digest }) {
   const snapshot = digest.metrics
   const [reviewDirty, setReviewDirty] = useState(false)
+  useReportViewed(digest)
   return (
     <div className="flex flex-col gap-6">
       <DigestHeader digest={digest} />
@@ -32,7 +33,6 @@ export function DigestView({ digest }: { digest: Digest }) {
         <MetricBlockCard
           title={uk.digests.blocks.combined}
           block={snapshot.combined}
-          currency={snapshot.currency}
           missingRHref={missingRPath(digest, snapshot.by_account.map((block) => block.account_id))}
         />
         {snapshot.by_account.map((block) => (
@@ -40,21 +40,20 @@ export function DigestView({ digest }: { digest: Digest }) {
             key={block.account_id}
             title={block.account_name}
             block={block}
-            currency={snapshot.currency}
             missingRHref={missingRPath(digest, [block.account_id])}
           />
         ))}
       </div>
       <AccountPctLine block={snapshot.account_pct} />
-      {snapshot.excluded && <AccountTotalLine block={snapshot.excluded} currency={snapshot.currency} />}
-      {snapshot.excluded && <ExcludedTrades block={snapshot.excluded} currency={snapshot.currency} />}
+      {snapshot.excluded && <AccountTotalLine block={snapshot.excluded} />}
+      {snapshot.excluded && <ExcludedTrades block={snapshot.excluded} />}
       {snapshot.excursions && <ExcursionsCard block={snapshot.excursions} />}
       <DigestCharts snapshot={snapshot} />
-      <BreakdownTables breakdowns={snapshot.breakdowns} currency={snapshot.currency} />
+      <BreakdownTables breakdowns={snapshot.breakdowns} />
       {/* Rules and bias stacked: the three bias cards need the full width (PM 2026-11-14). */}
       <div className="flex min-w-0 flex-col gap-6">
-        <RulesTable rules={snapshot.rules} currency={snapshot.currency} />
-        <BiasSummary bias={snapshot.bias} currency={snapshot.currency} />
+        <RulesTable rules={snapshot.rules} />
+        <BiasSummary bias={snapshot.bias} />
       </div>
       <ReviewForm key={digest.id} digest={digest} onDirtyChange={setReviewDirty} />
       <NextPeriodBias digest={digest} reviewDirty={reviewDirty} />

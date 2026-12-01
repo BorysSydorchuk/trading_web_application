@@ -18,7 +18,6 @@ const DEFAULTS: RequestHandler[] = [
       from: url.searchParams.get('from'),
       to: url.searchParams.get('to'),
       currency: null,
-      account_size: null,
       trades: 0,
       equity: [],
       daily: [],
@@ -26,6 +25,8 @@ const DEFAULTS: RequestHandler[] = [
       rolling_window: 20,
     })
   }),
+  // Sidebar badge «Дайджести»: nothing new unless a test mocks its own count.
+  http.get('/api/digests/unviewed', () => HttpResponse.json({ count: 0 })),
   http.get('/api/ai/models', () =>
     HttpResponse.json({
       models: [],

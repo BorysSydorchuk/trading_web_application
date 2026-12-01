@@ -7,7 +7,6 @@ so the window reaches back before the range start, then shown for the range only
 Percent of account size (owner 2026-11-27, «Головна» %-only): equal-weighted, every counted
 account the same (`app.domain.equal_weight`): one account -> its percent; all -> the average of
 the percents of the accounts with a trade in the range (excluded trades included).
-``account_size`` stays the `period_base` sum (information).
 """
 
 from __future__ import annotations
@@ -21,7 +20,6 @@ from sqlalchemy.orm import Session
 from app.config_files import ConfigError, get_rules
 from app.domain import equal_weight as ew
 from app.domain import home_charts as hc
-from app.domain.period_base import period_base
 from app.domain.sessions import DEFAULT_TZ
 from app.errors import ApiError, config_error
 from app.models import Account, Trade
@@ -108,7 +106,6 @@ def build(db: Session, start: date, end: date, account_id: int | None) -> schema
             {"currencies": sorted(currencies)},
         )
     sizes = {a.id: a.reference_balance for a in accounts}
-    size = period_base(sizes, active, account_id=account_id)
     weighted = [account_id] if account_id is not None else sorted(active)
     base = ew.basis(sizes, weighted)
     cum = ew.cumulative(in_range, base)
@@ -118,7 +115,6 @@ def build(db: Session, start: date, end: date, account_id: int | None) -> schema
         from_=start,
         to=end,
         currency=next(iter(currencies)) if len(currencies) == 1 else None,
-        account_size=size,
         trades=len(in_range),
         equity=[
             schemas.EquityPointOut(time=p.time, cum_pnl=p.cum_pnl, cum_pct=pct)

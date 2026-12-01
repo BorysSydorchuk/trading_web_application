@@ -15,19 +15,20 @@ export interface DigestListItem {
   period_end: string
   generated_at: string | null
   trades: number
-  net_pnl: string
   net_pnl_pct: string | null
   total_r: string | null
   win_rate: string | null
   reviewed: boolean
   /** UTC ISO or null. */
   reviewed_at: string | null
+  /** The period is closed and its digest was not opened yet (owner 2026-12-01). */
+  unviewed: boolean
 }
 
 export type Deviation = 'worse' | 'better' | null
 
 export interface MetricValue {
-  /** Counts are numbers; money 2 dp, the rest 4 dp strings; null when undefined. */
+  /** Counts are numbers, the rest 4 dp strings; null when undefined. */
   value: string | number | null
   norm_mean: string | null
   norm_sd: string | null
@@ -36,12 +37,12 @@ export interface MetricValue {
   n?: number
 }
 
+/** Shown rows: % / R / counts only; the snapshot's money metrics are not shown (PM 2026-12-01). */
 export const METRIC_NAMES = [
   'trades',
   'wins',
   'losses',
   'breakeven',
-  'net_pnl',
   'net_pnl_pct',
   'win_rate',
   'total_r',
@@ -49,7 +50,6 @@ export const METRIC_NAMES = [
   'avg_loss_r',
   'expectancy_r',
   'profit_factor',
-  'max_drawdown',
   'max_drawdown_pct',
   'violations',
 ] as const
@@ -58,7 +58,8 @@ export type MetricName = (typeof METRIC_NAMES)[number]
 export interface TradeRef {
   trade_id: number
   symbol: string
-  net_pnl: string
+  /** % of the trade's own account size. */
+  pnl_pct: string | null
   r_multiple: string | null
   close_time: string
 }
@@ -81,8 +82,9 @@ export type GroupKey = string | number | boolean | null | readonly (string | nul
 export interface BreakdownGroup {
   key: GroupKey
   trades: number
-  net_pnl: string
   total_r: string
+  /** Trades with R; absent in older digests. */
+  r_n?: number
   win_rate: string | null
 }
 
@@ -99,19 +101,22 @@ export interface RuleLine {
   rule_key: string
   violations: number
   trades: number
-  pnl: string
+  /** Summed R of the trades that have one (`r_n`); absent in older digests. */
+  total_r?: string
+  r_n?: number
 }
 
 export interface RulesSection {
   rules: RuleLine[]
   violated_trades: number
-  violated_pnl: string
+  violated_total_r?: string
+  violated_r_n?: number
 }
 
 export interface BiasSide {
   trades: number
-  net_pnl: string
   total_r: string
+  r_n?: number
 }
 
 export interface BiasScope {
@@ -126,6 +131,8 @@ export type BiasScopeName = (typeof BIAS_SCOPES)[number]
 export interface EquityPoint {
   time: string
   cum_pnl: string
+  /** Running % (one account: of its size; all: average of the accounts); absent in older digests. */
+  cum_pct?: string | null
 }
 
 export interface RBucket {
@@ -138,7 +145,8 @@ export interface HeatCell {
   weekday: number
   hour: number
   trades: number
-  net_pnl: string
+  /** Summed R; null = no trade with R; absent in older digests. */
+  total_r?: string | null
 }
 
 export interface DigestCharts {
@@ -150,7 +158,6 @@ export interface DigestCharts {
 }
 
 export interface DigestSnapshot {
-  currency: string | null
   combined: MetricBlock
   by_account: AccountMetricBlock[]
   breakdowns: Record<string, Breakdown>
@@ -160,7 +167,7 @@ export interface DigestSnapshot {
   trade_ids: number[]
   /** M8-01; absent in snapshots generated before M8-01. */
   excluded?: ExcludedBlock
-  /** PM 2026-11-27: account P&L % two ways; absent in older snapshots (until «Оновити»). */
+  /** The accounts' P&L % (average of the accounts); absent in older snapshots (until «Оновити»). */
   account_pct?: AccountPctBlock
   /** M8-16; absent in snapshots generated before M8-16. */
   excursions?: ExcursionsBlock
@@ -177,20 +184,17 @@ export interface ExcursionsBlock {
   losers_reached_1r_share: string | null
 }
 
-/** The accounts' real P&L (excluded included) as % of the summed sizes and as the average of the
- *  per-account % (the «Головна» rule); null without a usable size. */
+/** The accounts' real P&L (excluded included) as the average of the per-account % (the «Головна»
+ *  rule); null without a usable size. */
 export interface AccountPctBlock {
   accounts: number
-  size_weighted: string | null
   equal_weighted: string | null
 }
 
-/** M8-01 «Виключені угоди»: strategy net P&L + `net_pnl` = `account_net_pnl`. */
+/** M8-01 «Виключені угоди» (shown in % and R only). */
 export interface ExcludedBlock {
   trades: number
-  net_pnl: string
-  account_net_pnl: string
-  /** account_net_pnl as a percent of the account size (4 dp); null without a size; absent in older snapshots. */
+  /** account_net_pnl in % (average of the accounts, 4 dp); null without a size; absent in older snapshots. */
   account_net_pnl_pct?: string | null
   items: ExcludedTradeItem[]
 }
@@ -201,7 +205,9 @@ export interface ExcludedTradeItem {
   account_name: string | null
   symbol: string
   close_time: string
-  net_pnl: string
+  /** % of the trade's own account and R; absent in older digests. */
+  pnl_pct?: string | null
+  r_multiple?: string | null
   reason: string
 }
 
@@ -217,9 +223,13 @@ export interface Digest {
   ai_summary: string | null
   /** M8-01b: ISO UTC; the numbers changed after the summary was written (null = current). */
   ai_summary_stale_at?: string | null
+  /** The saved summary holds currency amounts: never shown as a normal one. */
+  ai_summary_has_money: boolean
   reviewed: boolean
   /** UTC ISO or null. */
   reviewed_at: string | null
+  /** UTC ISO of the first opening after the period closed, or null. */
+  viewed_at: string | null
   next_bias_note_id: number | null
   metrics: DigestSnapshot
 }

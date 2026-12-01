@@ -64,13 +64,36 @@ export function AiSummarySection({ digest }: { digest: Digest }) {
           {t.stale(formatShortDateTimeBrussels(digest.ai_summary_stale_at))}
         </p>
       )}
-      {hasSummary ? (
+      {hasSummary && digest.ai_summary_has_money ? (
+        <MoneySummary text={digest.ai_summary ?? ''} onRefresh={run} busy={summary.isPending} />
+      ) : hasSummary ? (
         <p className="max-w-prose text-sm leading-relaxed whitespace-pre-line text-ink">{digest.ai_summary}</p>
       ) : (
         <p className="text-sm text-ink-muted">{t.empty}</p>
       )}
       {summary.isError && <AiSummaryErrorNote error={summary.error} />}
     </section>
+  )
+}
+
+/** A summary with currency amounts (owner 2026-12-01: % and R only): marked, text folded, no auto retry. */
+function MoneySummary({ text, onRefresh, busy }: { text: string; onRefresh: () => void; busy: boolean }) {
+  return (
+    <div className="flex flex-col gap-2">
+      <div className="flex flex-wrap items-center gap-2">
+        <p role="status" className="flex w-fit items-center gap-1.5 rounded-full border border-warning-border bg-warning-soft px-2.5 py-0.5 text-xs font-semibold text-warning">
+          <AlertCircle className="size-3.5 shrink-0" aria-hidden />
+          {t.money}
+        </p>
+        <Button type="button" variant="outline" size="sm" onClick={onRefresh} disabled={busy}>
+          {t.moneyRefresh}
+        </Button>
+      </div>
+      <details className="text-sm text-ink-muted">
+        <summary className="w-fit cursor-pointer text-xs">{t.moneyShow}</summary>
+        <p className="mt-1 max-w-prose leading-relaxed whitespace-pre-line">{text}</p>
+      </details>
+    </div>
   )
 }
 

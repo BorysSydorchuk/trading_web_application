@@ -208,8 +208,8 @@ function block(o: { trades: number; wins: number; pnl: string; pct: string; wr: 
       expectancy_r: mv('0.5100'), profit_factor: mv('1.8700'), max_drawdown: mv(o.dd), max_drawdown_pct: mv((Number(o.dd) / 300).toFixed(4), '1.5000', 'worse'),
       violations: mv(o.violations, '2.0000', o.violations > 2 ? 'worse' : null),
     },
-    best_trade: { trade_id: 25, symbol: 'GER40', net_pnl: '225.00', r_multiple: '2.2500', close_time: '2026-11-18T10:25:00Z' },
-    worst_trade: { trade_id: 22, symbol: 'EURUSD', net_pnl: '-150.00', r_multiple: '-1.5000', close_time: '2026-11-14T15:50:00Z' },
+    best_trade: { trade_id: 25, symbol: 'GER40', pnl_pct: '2.2500', r_multiple: '2.2500', close_time: '2026-11-18T10:25:00Z' },
+    worst_trade: { trade_id: 22, symbol: 'EURUSD', pnl_pct: '-1.5000', r_multiple: '-1.5000', close_time: '2026-11-14T15:50:00Z' },
   }
 }
 const g = (key: unknown, trades: number, pnl: string, r: string, wr: string | null) => ({ key, trades, net_pnl: pnl, total_r: r, win_rate: wr })
@@ -221,8 +221,8 @@ export const MONTHLY_DIGEST = {
   what_worked: 'Входи IFVG M5 у Лондоні за біасом, вихід у точці B.',
   what_to_fix: 'Два входи в NY поза дозволеною сесією; один перезахід після SL.',
   focus_next: 'Тільки Лондон для EURUSD, перезахід лише після нового фракталу.',
-  ai_summary: 'Жовтень у плюсі: +1241.20 USD (4.14%). Найкраще працює IFVG M5 від FVG H1 у Лондоні (WR 64%). Порушення сесії коштували -310 USD.',
-  ai_summary_stale_at: null, reviewed: true, reviewed_at: '2026-11-02T08:30:00Z', next_bias_note_id: 38,
+  ai_summary: 'Жовтень у плюсі: +4.14%, сума +11.3R. Найкраще працює IFVG M5 від FVG H1 у Лондоні (WR 64%). Порушення сесії: 2 угоди.',
+  ai_summary_stale_at: null, ai_summary_has_money: false, reviewed: true, reviewed_at: '2026-11-02T08:30:00Z', viewed_at: '2026-11-02T08:20:00Z', next_bias_note_id: 38,
   metrics: {
     currency: 'USD',
     combined: block({ trades: 22, wins: 12, pnl: '1241.20', pct: '4.1373', wr: '54.5455', r: '11.3000', dd: '410.00', violations: 3 }),
@@ -245,8 +245,8 @@ export const MONTHLY_DIGEST = {
       },
     },
     rules: {
-      rules: [{ rule_key: 'entry_session', violations: 2, trades: 2, pnl: '-250.00' }, { rule_key: 'max_risk_pct', violations: 1, trades: 1, pnl: '-60.00' }],
-      violated_trades: 3, violated_pnl: '-310.00',
+      rules: [{ rule_key: 'entry_session', violations: 2, trades: 2, total_r: '-2.5000', r_n: 2 }, { rule_key: 'max_risk_pct', violations: 1, trades: 1, total_r: '-0.6000', r_n: 1 }],
+      violated_trades: 3, violated_total_r: '-3.1000', violated_r_n: 3,
     },
     bias: {
       daily: { accuracy: { value: '68.7500', marked: 16, total: 20 }, aligned: { trades: 15, net_pnl: '1420.00', total_r: '12.4000' }, counter: { trades: 5, net_pnl: '-210.00', total_r: '-2.0000' } },
@@ -255,10 +255,10 @@ export const MONTHLY_DIGEST = {
     },
     charts: {
       equity: {
-        combined: cum.map((v, i) => ({ time: i === 0 ? '2026-09-30T22:00:00Z' : `2026-10-${String(1 + i * 2).padStart(2, '0')}T14:00:00Z`, cum_pnl: v })),
+        combined: cum.map((v, i) => ({ time: i === 0 ? '2026-09-30T22:00:00Z' : `2026-10-${String(1 + i * 2).padStart(2, '0')}T14:00:00Z`, cum_pnl: v, cum_pct: (Number(v) / 100).toFixed(4) })),
         by_account: [
-          { account_id: 1, points: cum.map((v, i) => ({ time: i === 0 ? '2026-09-30T22:00:00Z' : `2026-10-${String(1 + i * 2).padStart(2, '0')}T14:00:00Z`, cum_pnl: (Number(v) * 0.87).toFixed(2) })) },
-          { account_id: 2, points: cum.map((v, i) => ({ time: i === 0 ? '2026-09-30T22:00:00Z' : `2026-10-${String(1 + i * 2).padStart(2, '0')}T14:00:00Z`, cum_pnl: (Number(v) * 0.13).toFixed(2) })) },
+          { account_id: 1, points: cum.map((v, i) => ({ time: i === 0 ? '2026-09-30T22:00:00Z' : `2026-10-${String(1 + i * 2).padStart(2, '0')}T14:00:00Z`, cum_pnl: (Number(v) * 0.87).toFixed(2), cum_pct: (Number(v) * 0.0087).toFixed(4) })) },
+          { account_id: 2, points: cum.map((v, i) => ({ time: i === 0 ? '2026-09-30T22:00:00Z' : `2026-10-${String(1 + i * 2).padStart(2, '0')}T14:00:00Z`, cum_pnl: (Number(v) * 0.13).toFixed(2), cum_pct: (Number(v) * 0.0013).toFixed(4) })) },
         ],
       },
       r_distribution: [
@@ -268,14 +268,14 @@ export const MONTHLY_DIGEST = {
       hour_heatmap: [
         [0, 9, 3, '310.00'], [0, 10, 1, '-100.00'], [1, 9, 2, '180.00'], [1, 15, 1, '-150.00'], [2, 8, 2, '240.00'], [2, 10, 1, '95.00'],
         [3, 9, 3, '420.00'], [3, 14, 2, '-100.00'], [4, 9, 2, '210.00'], [4, 15, 1, '-60.00'], [1, 10, 2, '196.20'],
-      ].map(([weekday, hour, trades, pnl]) => ({ weekday, hour, trades, net_pnl: pnl })),
+      ].map(([weekday, hour, trades, pnl]) => ({ weekday, hour, trades, total_r: (Number(pnl) / 100).toFixed(4) })),
     },
     trade_ids: [21, 22, 23, 24, 25, 26, 27],
     excluded: {
       trades: 2, net_pnl: '-85.00', account_net_pnl: '1156.20', account_net_pnl_pct: '3.8540',
       items: [
-        { trade_id: 15, account_id: 1, account_name: 'Demo A', symbol: 'GER40', close_time: '2026-10-08T09:30:00Z', net_pnl: '-110.00', reason: 'Тестовий вхід після оновлення терміналу' },
-        { trade_id: 17, account_id: 2, account_name: 'Demo B', symbol: 'XAUUSD', close_time: '2026-10-21T14:10:00Z', net_pnl: '25.00', reason: 'Помилковий вхід (не той рахунок)' },
+        { trade_id: 15, account_id: 1, account_name: 'Demo A', symbol: 'GER40', close_time: '2026-10-08T09:30:00Z', pnl_pct: '-1.1000', r_multiple: '-1.1000', reason: 'Тестовий вхід після оновлення терміналу' },
+        { trade_id: 17, account_id: 2, account_name: 'Demo B', symbol: 'XAUUSD', close_time: '2026-10-21T14:10:00Z', pnl_pct: '0.2500', r_multiple: '0.2900', reason: 'Помилковий вхід (не той рахунок)' },
       ],
     },
     excursions: { n_winners: 12, n_losers: 9, winners_avg_mfe_r: '2.4100', losers_avg_mfe_r: '0.6200', losers_reached_1r: 3, losers_reached_1r_share: '33.3333' },

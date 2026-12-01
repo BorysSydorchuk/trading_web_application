@@ -3,8 +3,8 @@
 Accounts: one (``account_id``, any non-archived account, else 404) or every active account.
 Money side (today P&L, limits, drawdown, open P&L) includes M8-01 excluded trades; the win
 rate / average R KPIs use strategy trades only (M8-14 rolling rule, reused). Percents use
-`app.domain.period_base` (one account: its size; all: the accounts with a trade in the
-period, excluded ones included; every selected account when none traded). Open positions are
+`app.domain.equal_weight` (one account: of its size; all: the average over the accounts with
+a trade in the period, excluded ones included). Open positions are
 those of every active account whatever ``account_id`` is (live risk is never hidden), with
 live values from the worker's snapshot file (never fails the endpoint). The limit bars add
 the floating P&L (accounts.equity - balance) when the worker's balance sync is fresh; the
@@ -32,7 +32,6 @@ from app.domain import equal_weight as ew
 from app.domain import firm_rules as fr
 from app.domain import home as dh
 from app.domain import home_charts as hc
-from app.domain.period_base import period_base
 from app.domain.period_pnl import local_day, period_extremes, week_start
 from app.domain.sessions import find_window, to_local
 from app.errors import ApiError, config_error
@@ -308,7 +307,7 @@ def _account_limits(
 ) -> schemas.AccountLimitsOut:
     cfg = rules.rules
     has_open = bool(open_booked)
-    size = period_base({account.id: account.reference_balance}, (), account_id=account.id)
+    size = dh.usable_size(account.reference_balance)
     floating, included = _floating(account, has_open, period.now)
     extra = floating if floating is not None else Decimal(0)
     keyed = [_Keyed(t.id, t.close_time, t.net_pnl) for t in trades if t.account_id == account.id]
@@ -385,17 +384,13 @@ def _alert_of(alert: schemas.FirmAlertOut | None) -> fr.FirmAlert | None:
 # --- KPIs ------------------------------------------------------------------------------------
 
 
-def _size(
+def _counted(
     accounts: Sequence[Account], trades: Sequence[hc.ChartTrade], one: bool
-) -> Decimal | None:
-    """`period_base`: one account its size; all: the accounts with a trade (excluded ones
-    included), every selected account when none traded."""
-    return period_base(
-        {a.id: a.reference_balance for a in accounts},
-        {t.account_id for t in trades},
-        account_id=accounts[0].id if one and accounts else None,
-        fallback_to_all=True,
-    )
+) -> tuple[list[int], ew.Basis | None]:
+    """Counted account ids and their percent basis: the one account, or those with a trade
+    in ``trades`` (excluded ones included)."""
+    ids = [accounts[0].id] if one and accounts else sorted({t.account_id for t in trades})
+    return ids, ew.basis({a.id: a.reference_balance for a in accounts}, ids)
 
 
 def _today(
@@ -403,9 +398,8 @@ def _today(
 ) -> schemas.TodayKpi:
     today = [t for t in trades if t.close_time >= period.midnight(period.today)]
     pnl = sum((t.net_pnl for t in today), Decimal(0))
-    # Equal-weighted % (owner 2026-11-27): the one account, or those with a trade today.
-    counted = [accounts[0].id] if one and accounts else sorted({t.account_id for t in today})
-    cum = ew.cumulative(today, ew.basis({a.id: a.reference_balance for a in accounts}, counted))
+    counted, base = _counted(accounts, today, one)
+    cum = ew.cumulative(today, base)
     return schemas.TodayKpi(
         pnl=pnl,
         pct=cum[-1],
@@ -451,11 +445,14 @@ def _drawdown(
     one: bool,
 ) -> schemas.DrawdownKpi:
     month = [t for t in trades if t.close_time >= period.midnight(period.month)]
-    size = _size(accounts, month, one)
+    ids, base = _counted(accounts, month, one)
+    if not ids:  # no trade this month: a flat 0 % line when every account has a size
+        sizes = {a.id: a.reference_balance for a in accounts}
+        base = ew.basis(sizes, list(sizes)) if sizes else None
     limit = rules.account_limits.max_drawdown_pct if rules.account_limits is not None else None
-    if size is None:
+    if base is None:
         return schemas.DrawdownKpi(pct=None, limit_pct=limit, series=[])
-    points = dh.drawdown(month, period.month, size)
+    points = dh.drawdown(month, period.month, base)
     return schemas.DrawdownKpi(
         pct=points[-1].pct,
         limit_pct=limit,
@@ -570,7 +567,7 @@ def _open_totals(
     """Sum of the open positions; never USD + EUR: mixed currencies -> pnl None (no 409)."""
     totals = dh.open_totals(
         [p.pnl for p in positions],
-        [p.risk_pct for p in positions],
+        [(p.account_id, p.risk_pct) for p in positions],
         [p.price_time for p in positions],
     )
     pnl = totals.pnl if len(currencies) <= 1 else None

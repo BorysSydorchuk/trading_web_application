@@ -45,7 +45,7 @@ const dayIso = (day: number, hour = 10) => `2026-11-${String(day).padStart(2, '0
 const ROLLING_WR = ['45', '48', '46', '50', '52', '50', '55', '57']
 const ROLLING_R = ['0.6', '0.7', '0.65', '0.9', '1.0', '0.95', '1.2', '1.3']
 const CHARTS = {
-  from: '2026-11-01', to: '2026-11-19', currency: 'USD', account_size: '30000.00', trades: NOV_CURVE.length - 1,
+  from: '2026-11-01', to: '2026-11-19', currency: 'USD', trades: NOV_CURVE.length - 1,
   equity: NOV_CURVE.map((v, i) => ({ time: i === 0 ? '2026-10-31T23:00:00Z' : dayIso(1 + i), cum_pnl: v, cum_pct: (Number(v) / 300).toFixed(4) })),
   daily: [
     { day: '2026-11-16', net_pnl: '120.00', pct: '0.4000', trades: 1 },
@@ -164,6 +164,7 @@ const FIXTURES: Record<string, unknown> = {
     inbox: { needs_sl: 1, needs_description: 11, draft: 1 },
   },
   '/api/digests/suggestion': { weekly: null, monthly: null },
+  '/api/digests/unviewed': { count: 2 },
   '/api/dashboard/charts': CHARTS,
   '/api/home': HOME,
   '/api/trades': JOURNAL_TRADES,
@@ -174,8 +175,8 @@ const FIXTURES: Record<string, unknown> = {
   '/api/journal-options/emotion_after': { field: 'emotion_after', options: EMOTION_OPTIONS },
   '/api/digests': {
     items: [
-      { id: 5, kind: 'weekly', period_start: '2026-11-09', period_end: '2026-11-15', generated_at: '2026-11-15T12:00:00Z', trades: 9, net_pnl: '1241.20', net_pnl_pct: '4.1240', total_r: '6.3000', win_rate: '55.5600', reviewed: true, reviewed_at: '2026-11-16T09:00:00Z' },
-      { id: 4, kind: 'weekly', period_start: '2026-11-02', period_end: '2026-11-08', generated_at: '2026-11-08T12:00:00Z', trades: 6, net_pnl: '-120.50', net_pnl_pct: '-1.2050', total_r: '-1.5000', win_rate: '33.3300', reviewed: false, reviewed_at: null },
+      { id: 5, kind: 'weekly', period_start: '2026-11-09', period_end: '2026-11-15', generated_at: '2026-11-15T12:00:00Z', trades: 9, net_pnl: '1241.20', net_pnl_pct: '4.1240', total_r: '6.3000', win_rate: '55.5600', reviewed: false, reviewed_at: null, unviewed: true },
+      { id: 4, kind: 'weekly', period_start: '2026-11-02', period_end: '2026-11-08', generated_at: '2026-11-08T12:00:00Z', trades: 6, net_pnl: '-120.50', net_pnl_pct: '-1.2050', total_r: '-1.5000', win_rate: '33.3300', reviewed: true, reviewed_at: '2026-11-09T09:00:00Z', unviewed: false },
     ],
   },
   '/api/digests/by-period': MONTHLY_DIGEST,

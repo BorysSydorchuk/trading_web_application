@@ -76,3 +76,4 @@ Ideas outside the current milestone. The PM decides when they enter a milestone.
 - (2026-11-26, firm alerts review LOW) Firm alert with unknown floating and a realized firm-day room <= 1 % (not breached) gives no alert; expose a realized room on FirmDay and use it.
 - (2026-11-26, firm alerts review LOW, PM question) `stop.firm_max_loss` banner counts only firms.yaml accounts, while the «Ліміти» max-loss alert also covers FundedNext (Settings max loss): should the critical banner follow?
 - (2026-11-26, firm alerts review LOW) LimitsCardFirmDay test "room null" uses kind max_loss; only firm_day can have a null room.
+- (2026-12-01, code-review MEDIUM) mixed_currency of an archived account stops the whole `recompute_digests` and blocks exclude / include in that period: skip and report such a digest instead (only matters with a second currency).

@@ -1,4 +1,4 @@
-import { formatSignedMoney } from '@/features/trades/format'
+import { formatPct } from '@/features/dashboard/format'
 import { uk } from '@/i18n/uk'
 import { decimalSign } from '@/lib/decimal'
 import { cn } from '@/lib/utils'
@@ -12,7 +12,8 @@ const HEIGHT = 120
 const PAD = 6
 
 /**
- * Running closed P&L after each trade of the period (plain SVG, DECISIONS: no chart library).
+ * Running P&L in % after each trade of the period (plain SVG, DECISIONS: no chart library): one
+ * account in % of its size, all accounts as the average of the accounts (owner 2026-12-01).
  * The API curve already starts with a 0 point at the period start, so it is drawn as given
  * and the trade count is the points after that origin.
  * Floats are used only for the geometry; the shown total is the API string.
@@ -20,18 +21,21 @@ const PAD = 6
 interface EquityChartProps {
   title: string
   points: readonly EquityPoint[]
-  currency: string | null
 }
 
-export function EquityChart({ title, points, currency }: EquityChartProps) {
+export function EquityChart({ title, points }: EquityChartProps) {
   if (points.length <= 1) return <ChartEmpty title={title} />
-  const values = points.map((p) => Number(p.cum_pnl))
+  // A digest saved before 2026-12-01 has no % points until «Оновити»; null = an account without a size.
+  if (points.some((p) => p.cum_pct === undefined)) return <ChartEmpty title={title} text={c.equityOutdated} />
+  const pcts = points.flatMap((p) => (p.cum_pct == null ? [] : [p.cum_pct]))
+  if (pcts.length < points.length) return <ChartEmpty title={title} text={c.equityNoSize} />
+  const values = pcts.map(Number)
   const y = linearScale(Math.min(...values), Math.max(...values), HEIGHT - PAD, PAD)
   const x = (i: number) => PAD + (i / (values.length - 1)) * (WIDTH - 2 * PAD)
   const path = values.map((v, i) => `${x(i).toFixed(1)},${y(v).toFixed(1)}`).join(' ')
-  const last = points[points.length - 1]?.cum_pnl ?? '0'
+  const last = pcts[pcts.length - 1] ?? '0'
   const sign = decimalSign(last)
-  const end = currency ? uk.dashboard.money(formatSignedMoney(last), currency) : formatSignedMoney(last)
+  const end = formatPct(last)
   return (
     <figure className="flex flex-col gap-2 rounded-card border border-line bg-card p-4">
       <figcaption className="flex items-baseline justify-between gap-2 text-xs">

@@ -20,7 +20,8 @@ Periods (Brussels calendar, kind is "weekly" | "monthly", anything else -> Value
 Metrics
 - ``compute_metrics(trades, account_sizes) -> DigestMetrics`` with fields: trades, wins, losses,
   breakeven, violations (distinct trades with any violation), net_pnl, net_pnl_pct (None when
-  there is no trade or a used account has no positive size), total_r, r_n (trades with R),
+  there is no trade or a used account has no positive size; several accounts: the average of
+  the per-account percents, owner rule 2026-12-01), total_r, r_n (trades with R),
   win_rate, avg_win_r, avg_loss_r, expectancy_r, profit_factor, max_drawdown (>= 0 money),
   max_drawdown_pct (None like net_pnl_pct), best_trade, worst_trade (DigestTrade | None).
   Ratios are Decimal | None, percents are x100, nothing is rounded (rounding is the API edge).
@@ -59,13 +60,14 @@ Norm and deviation
   [window_start, period_start).
 
 Charts
-- ``equity_curves(trades, period_start: date) -> EquityCurves(combined, by_account)``;
-  ``EquityPoint(time, cum_pnl)``. Every curve (combined and each account) begins with an origin
-  point (Brussels 00:00 of period_start as a UTC instant, cum_pnl 0), then one point per trade in
+- ``equity_curves(trades, period_start, account_sizes, excluded=())`` ->
+  ``EquityCurves(combined, by_account)``; ``EquityPoint(time, cum_pnl, cum_pct)``.
+  Every curve (combined and each account) begins with an origin point (Brussels 00:00 of
+  period_start as a UTC instant, cum_pnl 0), then one point per trade in
   (close_time, id) order. No trades -> combined == (origin,) and by_account == {}.
 - ``r_distribution(trades) -> tuple[RBucket(lower, upper, count), ...]``: R clamped to [-3, 3],
   bucket lower = floor(r / 0.5) * 0.5, contiguous from min to max bucket, zero buckets kept.
-- ``hour_heatmap(trades) -> tuple[HeatCell(weekday, hour, trades, net_pnl), ...]``, non-empty
+- ``hour_heatmap(trades) -> tuple[HeatCell(weekday, hour, trades, total_r), ...]``, non-empty
   cells only, sorted (weekday, hour), trades with weekday or hour None skipped.
 """
 
@@ -295,8 +297,8 @@ def test_week_win_rate_counts_breakeven_as_not_a_win() -> None:
 
 
 def test_week_profit_factor() -> None:
-    # wins 200 + 300 + 100 + 50 = 650; losses 100 + 100 + 200 = 400
-    assert compute_metrics(week(), SIZES).profit_factor == D("1.625")
+    # R: 2 + 3 + 1 = 6; |-1 -1 -2| = 4 (money would be 650 / 400)
+    assert compute_metrics(week(), SIZES).profit_factor == D("1.5")
 
 
 def test_profit_factor_none_without_a_loss_and_zero_without_a_win() -> None:
@@ -337,13 +339,13 @@ def test_max_drawdown_orders_equal_close_times_by_id() -> None:
 
 def test_best_and_worst_trade() -> None:
     m = compute_metrics(week(), SIZES)
-    assert m.best_trade is not None and m.best_trade.id == 3  # +300  # noqa: PT018
-    assert m.worst_trade is not None and m.worst_trade.id == 7  # -200  # noqa: PT018
+    assert m.best_trade is not None and m.best_trade.id == 3  # +3R  # noqa: PT018
+    assert m.worst_trade is not None and m.worst_trade.id == 7  # -2R  # noqa: PT018
 
 
 def test_best_and_worst_ties_go_to_the_earlier_close() -> None:
     trades = [
-        trade(5, "300", when=utc(3, 4, 9)),
+        trade(5, "300", when=utc(3, 4, 9)),  # no R anywhere: ranked by % of the account
         trade(6, "300", when=utc(3, 3, 9)),  # earlier close wins the best tie
         trade(7, "-200", when=utc(3, 5, 9)),
         trade(8, "-200", when=utc(3, 2, 9)),  # earlier close wins the worst tie
@@ -685,7 +687,7 @@ START = date(2026, 3, 2)
 
 
 def test_equity_combined_and_per_account_start_from_zero() -> None:
-    c = equity_curves(week(), START)
+    c = equity_curves(week(), START, SIZES)
     # origin (0) then, in (close, id) order, running: 200, 100, 400, 300, 300, 400, 200, 250
     assert [p.cum_pnl for p in c.combined] == [
         D(x) for x in ("0", "200", "100", "400", "300", "300", "400", "200", "250")
@@ -700,13 +702,13 @@ def test_equity_combined_and_per_account_start_from_zero() -> None:
 
 
 def test_equity_origin_follows_brussels_midnight_in_summer_time() -> None:
-    c = equity_curves([trade(1, "5", when=utc(4, 7, 9))], date(2026, 4, 6))
+    c = equity_curves([trade(1, "5", when=utc(4, 7, 9))], date(2026, 4, 6), SIZES)
     assert c.combined[0].time == utc(4, 5, 22)  # Mon 00:00 CEST (+2)
     assert c.combined[0].cum_pnl == D("0")
 
 
 def test_equity_by_account_is_read_only() -> None:
-    c = equity_curves(week(), START)
+    c = equity_curves(week(), START, SIZES)
     with pytest.raises(TypeError):
         c.by_account[3] = ()  # type: ignore[index]
 
@@ -719,12 +721,12 @@ def test_breakdowns_result_is_read_only() -> None:
 
 def test_equity_sorts_unordered_input_and_ties_by_id() -> None:
     same = utc(3, 2, 9)
-    c = equity_curves([trade(2, "-10", when=same), trade(1, "5", when=same)], START)
+    c = equity_curves([trade(2, "-10", when=same), trade(1, "5", when=same)], START, SIZES)
     assert [p.cum_pnl for p in c.combined] == [D("0"), D("5"), D("-5")]
 
 
 def test_equity_of_nothing_is_only_the_origin() -> None:
-    c = equity_curves([], START)
+    c = equity_curves([], START, SIZES)
     assert [(p.time, p.cum_pnl) for p in c.combined] == [(ORIGIN, D("0"))]
     assert c.by_account == {}
 
@@ -770,18 +772,18 @@ def test_r_distribution_without_r_is_empty() -> None:
 
 def test_hour_heatmap_cells_sorted_and_skipping_unknown_slots() -> None:
     trades = [
-        trade(1, "10", hour=9, weekday=0),
-        trade(2, "-4", hour=9, weekday=0),
-        trade(3, "7", hour=14, weekday=0),
-        trade(4, "20", hour=9, weekday=2),
+        trade(1, "10", "1", hour=9, weekday=0),
+        trade(2, "-4000", "-0.4", hour=9, weekday=0),
+        trade(3, "7", None, hour=14, weekday=0),  # no R: the cell has no value
+        trade(4, "20", "2", hour=9, weekday=2),
         trade(5, "99", hour=None, weekday=1),
         trade(6, "99", hour=9, weekday=None),
     ]
     cells = hour_heatmap(trades)
-    assert [(c.weekday, c.hour, c.trades, c.net_pnl) for c in cells] == [
-        (0, 9, 2, D("6")),
-        (0, 14, 1, D("7")),
-        (2, 9, 1, D("20")),
+    assert [(c.weekday, c.hour, c.trades, c.total_r) for c in cells] == [
+        (0, 9, 2, D("0.6")),
+        (0, 14, 1, None),
+        (2, 9, 1, D("2")),
     ]
     assert hour_heatmap([]) == ()
 
@@ -818,3 +820,114 @@ def test_metric_series_counts_excluded_accounts_per_period() -> None:
     series = metric_series(trades, "weekly", sizes, "net_pnl_pct", excluded)
 
     assert series == (D("0.5"), D("1"))  # 100 / 20000, then 100 / 10000
+
+
+# --- percent: the average of the accounts, never money over the summed sizes (2026-12-01) ----
+
+SMALL_AND_BIG = {1: D("10000"), 2: D("100000")}
+
+
+def _small_and_big() -> list[DigestTrade]:
+    """10K: +300 then -400 (+3 %, -4 %); 100K: +5000 then +1000 (+5 %, +1 %)."""
+    return [
+        trade(1, "300", "3", when=utc(3, 2, 9), account=1),
+        trade(2, "5000", "5", when=utc(3, 2, 10), account=2),
+        trade(3, "-400", "-4", when=utc(3, 3, 9), account=1),
+        trade(4, "1000", "1", when=utc(3, 3, 10), account=2),
+    ]
+
+
+def test_aggregate_percent_is_the_average_not_the_allocation_weighted_value() -> None:
+    m = compute_metrics(_small_and_big(), SMALL_AND_BIG)
+    small = compute_metrics([t for t in _small_and_big() if t.account_id == 1], SMALL_AND_BIG)
+    big = compute_metrics([t for t in _small_and_big() if t.account_id == 2], SMALL_AND_BIG)
+
+    assert (small.net_pnl_pct, big.net_pnl_pct) == (D("-1"), D("6"))
+    assert m.net_pnl_pct == D("2.5")  # (-1 + 6) / 2, not 5900 / 110000 = 5.3636 %
+    assert m.net_pnl == D("5900")  # money itself is unchanged
+    assert m.total_r == D("5")  # plain sum of per-trade R
+
+
+def test_aggregate_drawdown_is_on_the_average_curve() -> None:
+    # average curve: 0, 1.5, 4, 2, 2.5 -> 2 %; the money curve would give 400 / 110000
+    assert compute_metrics(_small_and_big(), SMALL_AND_BIG).max_drawdown_pct == D("2")
+    small = [t for t in _small_and_big() if t.account_id == 1]
+    assert compute_metrics(small, SMALL_AND_BIG).max_drawdown_pct == D("4")
+
+
+def test_equity_curve_of_all_accounts_is_the_average_of_the_account_curves() -> None:
+    c = equity_curves(_small_and_big(), START, SMALL_AND_BIG)
+    assert [p.cum_pct for p in c.combined] == [D(x) for x in ("0", "1.5", "4", "2", "2.5")]
+    assert [p.cum_pct for p in c.by_account[1]] == [D(x) for x in ("0", "3", "-1")]
+    assert [p.cum_pct for p in c.by_account[2]] == [D(x) for x in ("0", "5", "6")]
+
+
+def test_equity_curve_counts_an_account_with_only_an_excluded_trade() -> None:
+    own = [t for t in _small_and_big() if t.account_id == 1]
+    other = [trade(9, "-100", account=2)]
+    c = equity_curves(own, START, SMALL_AND_BIG, other)
+    assert [p.cum_pct for p in c.combined] == [D(x) for x in ("0", "1.5", "-0.5")]
+    assert c.combined[-1].cum_pct == compute_metrics(own, SMALL_AND_BIG, other).net_pnl_pct
+
+
+def test_equity_curve_without_a_size_has_money_but_no_percent() -> None:
+    c = equity_curves(_small_and_big(), START, {1: D("10000")})
+    assert [p.cum_pct for p in c.combined] == [None] * 5
+    assert c.combined[-1].cum_pnl == D("5900")
+    assert c.by_account[1][-1].cum_pct == D("-1")
+
+
+def test_rule_lines_carry_the_r_of_their_trades() -> None:
+    section = rule_section(
+        [
+            trade(1, "-100", "-1", violations=("max_risk_pct",)),
+            trade(2, "50", None, violations=("max_risk_pct",)),
+        ]
+    )
+    [line] = section.rules
+    assert (line.total_r, line.r_n) == (D("-1"), 1)
+    assert (section.violated_total_r, section.violated_r_n) == (D("-1"), 1)
+
+
+# --- no money in profit factor, best and worst trade (PM 2026-12-01) --------------------------
+
+
+def test_profit_factor_and_best_worst_ignore_the_account_size() -> None:
+    trades = [
+        trade(1, "300", "3", when=utc(3, 2, 9), account=1),  # 10K: +3R, +3 %
+        trade(2, "2000", "2", when=utc(3, 2, 10), account=2),  # 100K: +2R, +2 %, more money
+        trade(3, "-200", "-2", when=utc(3, 3, 9), account=1),
+        trade(4, "-1000", "-1", when=utc(3, 3, 10), account=2),
+        trade(5, "-9000", None, when=utc(3, 3, 11), account=2),  # no R: not ranked, not counted
+    ]
+    m = compute_metrics(trades, SMALL_AND_BIG)
+    assert m.profit_factor == D("5") / D("3")
+    assert m.best_trade is not None
+    assert m.worst_trade is not None
+    assert (m.best_trade.id, m.worst_trade.id) == (1, 3)
+
+
+def test_best_and_worst_without_any_r_are_by_percent_of_the_own_account() -> None:
+    trades = [
+        trade(1, "300", account=1),  # +3 %
+        trade(2, "2000", account=2),  # +2 %
+        trade(3, "-200", account=1),  # -2 %
+        trade(4, "-1000", account=2),  # -1 %
+    ]
+    m = compute_metrics(trades, SMALL_AND_BIG)
+    assert m.best_trade is not None
+    assert m.worst_trade is not None
+    assert (m.best_trade.id, m.worst_trade.id) == (1, 3)
+    assert m.profit_factor is None
+
+
+def test_groups_and_bias_sides_say_how_many_trades_have_r() -> None:
+    trades = [
+        trade(1, "10", "1", session="london", bias_alignment="aligned"),
+        trade(2, "-10", None, session="london", bias_alignment="aligned"),
+        trade(3, "-10", None, session="ny", bias_alignment="counter"),
+    ]
+    groups = {g.key: (g.trades, g.total_r, g.r_n) for g in breakdown(trades, "session").groups}
+    assert groups == {"london": (2, D("1"), 1), "ny": (1, D("0"), 0)}
+    section = bias_section(trades, ())
+    assert (section.aligned.r_n, section.counter.r_n) == (1, 0)

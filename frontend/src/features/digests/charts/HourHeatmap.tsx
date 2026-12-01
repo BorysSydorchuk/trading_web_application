@@ -1,4 +1,4 @@
-import { formatSignedMoney, weekdayLabel } from '@/features/trades/format'
+import { formatR, weekdayLabel } from '@/features/trades/format'
 import { uk } from '@/i18n/uk'
 import { decimalSign } from '@/lib/decimal'
 import type { HeatCell } from '../types'
@@ -15,31 +15,37 @@ const MIN_OPACITY = 0.15
 const MAX_SCALE = 1.6
 
 function cellText(cell: HeatCell): string {
-  return c.cell(weekdayLabel(cell.weekday), String(cell.hour).padStart(2, '0'), cell.trades, formatSignedMoney(cell.net_pnl))
+  return c.cell(weekdayLabel(cell.weekday), String(cell.hour).padStart(2, '0'), cell.trades, formatR(cell.total_r ?? null))
 }
 
-/** Best and worst cell by P&L (geometry-grade comparison; the texts use the API strings). */
-function extremes(cells: readonly HeatCell[]): { best: HeatCell; worst: HeatCell } | null {
-  const [first, ...rest] = cells
+/** Summed R for geometry; a cell without R is neutral. */
+const rOf = (cell: HeatCell) => Number(cell.total_r ?? '0')
+
+/** Best and worst cell by summed R (geometry-grade comparison; the texts use the API strings). */
+function extremes(all: readonly HeatCell[]): { best: HeatCell; worst: HeatCell } | null {
+  const valued = all.filter((cell) => cell.total_r != null)
+  const [first, ...rest] = valued.length > 0 ? valued : all
   if (!first) return null
   let best = first
   let worst = first
   for (const cell of rest) {
-    if (Number(cell.net_pnl) > Number(best.net_pnl)) best = cell
-    if (Number(cell.net_pnl) < Number(worst.net_pnl)) worst = cell
+    if (rOf(cell) > rOf(best)) best = cell
+    if (rOf(cell) < rOf(worst)) worst = cell
   }
   return { best, worst }
 }
 
-/** Weekday × Brussels hour of open: trade count in the cell, colour by P&L sign and size. */
+/** Weekday × Brussels hour of open: trade count in the cell, colour by the sign and size of the summed R. */
 export function HourHeatmap({ cells }: { cells: readonly HeatCell[] }) {
   const ends = extremes(cells)
   if (!ends) return <ChartEmpty title={c.heatmap} />
+  // A digest saved before 2026-12-01 has money cells: never shown, «Оновити» gives R.
+  if (cells.some((cell) => cell.total_r === undefined)) return <ChartEmpty title={c.heatmap} text={c.heatmapOutdated} />
   const weekdays = [...new Set([...WORKDAYS, ...cells.map((cell) => cell.weekday)])].sort((a, b) => a - b)
   const hourValues = cells.map((cell) => cell.hour)
   const minHour = Math.min(...hourValues)
   const hours = Array.from({ length: Math.max(...hourValues) - minHour + 1 }, (_, i) => minHour + i)
-  const maxAbs = Math.max(...cells.map((cell) => Math.abs(Number(cell.net_pnl)))) || 1
+  const maxAbs = Math.max(...cells.map((cell) => Math.abs(rOf(cell)))) || 1
   const width = LEFT + hours.length * CELL
   const height = TOP + weekdays.length * CELL
   return (
@@ -62,8 +68,8 @@ export function HourHeatmap({ cells }: { cells: readonly HeatCell[] }) {
         {cells.map((cell) => {
           const row = weekdays.indexOf(cell.weekday)
           const col = cell.hour - minHour
-          const sign = decimalSign(cell.net_pnl)
-          const opacity = MIN_OPACITY + (1 - MIN_OPACITY) * (Math.abs(Number(cell.net_pnl)) / maxAbs)
+          const sign = decimalSign(cell.total_r ?? '0')
+          const opacity = MIN_OPACITY + (1 - MIN_OPACITY) * (Math.abs(rOf(cell)) / maxAbs)
           return (
             <g key={`${cell.weekday}-${cell.hour}`} data-cell={`${cell.weekday}-${cell.hour}`}>
               <title>{cellText(cell)}</title>

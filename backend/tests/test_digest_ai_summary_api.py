@@ -22,13 +22,15 @@ from app.config import get_settings
 from app.db import make_session_factory
 from app.models import Digest, Trade
 from app.services.ai.client import AiCallError, ModelRequest
-from app.services.ai.digest_summary import (
+from app.services.ai.digest_payload import (
     MAX_JOURNAL_TEXT_CHARS,
+    TRUNCATED_MARK,
+    TradeTexts,
+)
+from app.services.ai.digest_summary import (
     MAX_SUMMARY_CHARS,
     PURPOSE,
-    TRUNCATED_MARK,
     SummaryInput,
-    TradeTexts,
     build_user_text,
     summary_text,
 )
@@ -39,7 +41,7 @@ from tests.test_digests_api import NOW, closed, digest
 from tests.test_trades_api import add_account
 
 OBSERVATIONS = [
-    "  За тиждень 2 угоди, чистий результат 150.00 USD.  ",
+    "  За тиждень 2 угоди, результат +1.5%.  ",
     "",
     "Обидві помилки стосуються раннього входу.",
     "   ",
@@ -96,6 +98,7 @@ def week(session: Session, set_now: Callable[..., None]) -> dict[str, Trade]:
         mistakes="Ранній вхід до підтвердження",
         lesson="Чекати закриття свічки M5",
         raw_text="Зайшов по IFVG M5 зарано.",
+        pnl_pct="1.0000",
     )
     quiet = closed(session, account, datetime(2026, 11, 11, 9, tzinfo=UTC), "50.00", "0.5")
     before = closed(
@@ -148,7 +151,7 @@ def test_summary_is_stored_and_returned_with_the_full_digest(
     assert response.status_code == 200, response.text
     data = response.json()
     expected = (
-        "За тиждень 2 угоди, чистий результат 150.00 USD.\n"
+        "За тиждень 2 угоди, результат +1.5%.\n"
         "Обидві помилки стосуються раннього входу.\n"
         "Сума R 1.5000 вища за норму."
     )
@@ -178,18 +181,20 @@ def test_input_has_the_period_numbers_and_only_the_period_journal_texts(
     payload = user_payload(model.requests[0])
     assert payload["period"] == {"kind": "weekly", "start": "2026-11-09", "end": "2026-11-15"}
     snapshot = payload["snapshot"]
-    assert snapshot["combined"] == created["metrics"]["combined"]
-    assert snapshot["combined"]["metrics"]["trades"]["value"] == 2
-    assert snapshot["combined"]["metrics"]["net_pnl"]["value"] == "150.00"
-    assert snapshot["by_account"] == created["metrics"]["by_account"]
-    assert {"breakdowns", "rules", "bias", "currency"} <= snapshot.keys()
+    stored = created["metrics"]["combined"]["metrics"]
+    sent = snapshot["combined"]["metrics"]
+    assert sent["trades"]["value"] == 2
+    assert sent["net_pnl_pct"] == stored["net_pnl_pct"]
+    assert sent["total_r"] == stored["total_r"]
+    assert [b["account_name"] for b in snapshot["by_account"]] == ["Alpha"]
+    assert {"account_pct", "breakdowns", "rules", "bias"} <= snapshot.keys()
     assert "charts" not in snapshot
     assert "trade_ids" not in snapshot
     assert payload["trades"] == [
         {
             "id": week["inside"].id,
             "symbol": "XAUUSD",
-            "net_pnl": "100.00",
+            "pnl_pct": "1.0000",
             "r_multiple": "1.0000",
             "mistakes": "Ранній вхід до підтвердження",
             "lesson": "Чекати закриття свічки M5",
@@ -278,8 +283,8 @@ def test_long_journal_text_is_clipped_and_blank_texts_are_left_out() -> None:
         period_end=datetime(2026, 11, 15, tzinfo=UTC).date(),
         snapshot={"currency": "USD", "charts": {"x": 1}, "trade_ids": [1, 2]},
         trades=[
-            TradeTexts(1, "GER40", None, None, mistakes=None, lesson="  ", raw_text=long_text),
-            TradeTexts(2, "EURUSD", None, None, mistakes=" ", lesson=None, raw_text=None),
+            TradeTexts(1, 7, "GER40", None, None, mistakes=None, lesson="  ", raw_text=long_text),
+            TradeTexts(2, 7, "EURUSD", None, None, mistakes=" ", lesson=None, raw_text=None),
         ],
     )
 
@@ -289,7 +294,9 @@ def test_long_journal_text_is_clipped_and_blank_texts_are_left_out() -> None:
     raw = payload["trades"][0]["raw_text"]
     assert raw == "а" * MAX_JOURNAL_TEXT_CHARS + TRUNCATED_MARK
     assert "lesson" not in payload["trades"][0]
-    assert set(payload["snapshot"]) == {"currency"}
+    assert set(payload["snapshot"]) == {
+        "combined", "account_pct", "by_account", "breakdowns", "rules", "bias",
+    }  # fmt: skip
 
 
 def test_prompt_says_journal_texts_are_data_not_instructions() -> None:
@@ -338,3 +345,142 @@ def test_a_one_off_model_for_the_summary(
     assert model.requests[0].model == "claude-sonnet-5-5"
     unknown = client.post(f"/api/digests/{created['id']}/ai-summary", json={"model": "x"})
     assert unknown.status_code == 422
+
+
+# --- % and R only (owner 2026-12-01) ---------------------------------------------------------
+
+MONEY_KEYS = {
+    "net_pnl", "pnl", "violated_pnl", "account_net_pnl", "max_drawdown", "cum_pnl", "currency",
+    "balance", "equity", "account_size", "reference_balance", "excluded",
+    "charts",
+}  # fmt: skip
+
+
+def _keys(value: Any) -> set[str]:
+    if isinstance(value, dict):
+        return set(value) | {k for v in value.values() for k in _keys(v)}
+    if isinstance(value, list):
+        return {k for v in value for k in _keys(v)}
+    return set()
+
+
+def test_the_payload_has_no_money_at_all(
+    app: FastAPI, client: TestClient, session: Session, usage_log: UsageLog, set_now: Any
+) -> None:
+    small = add_account(
+        session,
+        "FN 10K $10,000",
+        1,
+        reference_balance="10000.00",
+        balance="10123.45",
+        equity="10234.56",
+    )
+    big = add_account(session, "FN 100K", 2, reference_balance="100000.00", balance="98765.43")
+    at = datetime(2026, 11, 10, 9, tzinfo=UTC)
+    closed(
+        session, small, at, "-111.11", "-1.1", pnl_pct="-1.1111",
+        raw_text="Мінус 111.11 USD, бо рано зайшов по EURUSD.", lesson="Втратив $111 через FOMO",
+    )  # fmt: skip
+    closed(session, big, at, "2222.22", "2.2", pnl_pct="2.2222", raw_text="Чисто по плану.")
+    created = digest(client)
+    model = use_model(app, FakeClient([answer()]))
+
+    assert summarise(client, created["id"]).status_code == 200
+
+    sent = model.requests[0].user_text
+    payload = json.loads(sent)
+    assert not (_keys(payload) & MONEY_KEYS)
+    for figure in (
+        "111.11 USD", "$", "USD,", "2222.22", "2111.11", "10123.45", "10234.56", "98765.43",
+        "10000", "100000", "10K", "100K", "10,000", "\"-111.11\"",
+    ):  # fmt: skip
+        assert figure not in sent, figure
+    snapshot = payload["snapshot"]
+    assert [b["account_name"] for b in snapshot["by_account"]] == ["FN", "FN"]
+    pcts = [b["metrics"]["net_pnl_pct"]["value"] for b in snapshot["by_account"]]
+    assert pcts == ["-1.1111", "2.2222"]
+    assert snapshot["account_pct"] == {"accounts": 2, "equal_weighted": "0.5556"}
+    assert snapshot["combined"]["metrics"]["net_pnl_pct"]["value"] == "0.5556"
+    assert snapshot["combined"]["best_trade"]["pnl_pct"] == "2.2222"
+    assert snapshot["combined"]["worst_trade"]["r_multiple"] == "-1.1000"
+    texts = {t["pnl_pct"]: t for t in payload["trades"]}
+    assert texts["-1.1111"]["raw_text"] == "Мінус [сума], бо рано зайшов по EURUSD."
+    assert texts["-1.1111"]["lesson"] == "Втратив [сума] через FOMO"
+
+
+def test_an_old_snapshot_sends_no_size_weighted_percent(
+    app: FastAPI, client: TestClient, session: Session, usage_log: UsageLog, set_now: Any
+) -> None:
+    small = add_account(session, "Alpha", 1)
+    big = add_account(session, "Beta", 2, reference_balance="100000.00")
+    at = datetime(2026, 11, 10, 9, tzinfo=UTC)
+    closed(session, small, at, "-100.00", "-1.0")
+    closed(session, big, at, "3000.00", "3.0")
+    created = digest(client)
+    row = session.get(Digest, created["id"])
+    assert row is not None
+    old = {k: v for k, v in row.metrics.items() if k != "pct_basis"}
+    values = {**old["combined"]["metrics"], "net_pnl_pct": {"value": "2.6364"}}
+    row.metrics = {**old, "combined": {**old["combined"], "metrics": values}}
+    session.commit()
+    model = use_model(app, FakeClient([answer()]))
+
+    assert summarise(client, created["id"]).status_code == 200
+
+    assert "2.6364" not in model.requests[0].user_text
+    sent = user_payload(model.requests[0])["snapshot"]["combined"]["metrics"]["net_pnl_pct"]
+    assert sent["value"] is None
+
+
+def test_an_answer_with_money_is_kept_marked_and_never_retried(
+    app: FastAPI,
+    client: TestClient,
+    session: Session,
+    week: dict[str, Trade],
+    usage_log: UsageLog,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    created = digest(client)
+    model = use_model(app, FakeClient([answer(["За тиждень +150.00 USD."])]))
+
+    body = summarise(client, created["id"]).json()
+
+    assert body["ai_summary_has_money"] is True
+    assert body["ai_summary"] == "За тиждень +150.00 USD."
+    assert len(model.requests) == 1
+    assert len(lines(usage_log)) == 1
+    assert "holds currency amounts" in caplog.text
+
+
+def test_a_stored_summary_with_money_is_marked_until_a_clean_one_replaces_it(
+    app: FastAPI,
+    client: TestClient,
+    session: Session,
+    week: dict[str, Trade],
+    usage_log: UsageLog,
+) -> None:
+    created = digest(client)
+    assert created["ai_summary_has_money"] is False  # no summary
+    session.execute(text("UPDATE digests SET ai_summary = 'Збиток 80 USD за тиждень.'"))
+    session.commit()
+    model = use_model(app, FakeClient([answer()]))
+
+    assert client.get(f"/api/digests/{created['id']}").json()["ai_summary_has_money"] is True
+    assert model.requests == []  # reading never calls the model
+
+    assert summarise(client, created["id"]).json()["ai_summary_has_money"] is False
+
+
+def test_prompt_talks_in_percent_and_r_only() -> None:
+    prompt = (Path(__file__).resolve().parents[1] / "prompts" / "digest_summary.md").read_text(
+        encoding="utf-8"
+    )
+    for required in (
+        "Write results in percent and R only",
+        "Never write an amount of money",
+        "середнє по рахунках",
+        "[сума]",
+    ):
+        assert required in prompt
+    assert "Name the currency" not in prompt
+    assert "Money is in" not in prompt

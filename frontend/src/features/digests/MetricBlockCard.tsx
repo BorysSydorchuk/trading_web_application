@@ -1,6 +1,7 @@
 import { Link } from 'react-router'
 import { Card } from '@/components/studio/Card'
-import { formatR, formatSignedMoney, pnlClass } from '@/features/trades/format'
+import { formatPct } from '@/features/dashboard/format'
+import { formatR, pnlClass } from '@/features/trades/format'
 import { describePath } from '@/features/trades/links'
 import { uk } from '@/i18n/uk'
 import { formatShortDateTimeBrussels } from '@/lib/time'
@@ -15,19 +16,15 @@ const TD = 'px-3 py-1.5 whitespace-nowrap'
 interface MetricBlockCardProps {
   title: string
   block: MetricBlock
-  /** Snapshot currency, shown next to the money metric labels. */
-  currency: string | null
   /** Journal link to this block's trades without R (shown when «Сума R» covers fewer trades). */
   missingRHref?: string
 }
-
-const MONEY_LABELS: ReadonlySet<MetricName> = new Set(['net_pnl', 'max_drawdown'])
 
 /**
  * One metric block (combined or one account) with its own norm (docs/api.md "Norm and deviation"):
  * worse than the norm → red, better → green; «замало історії для норми» without a norm.
  */
-export function MetricBlockCard({ title, block, currency, missingRHref }: MetricBlockCardProps) {
+export function MetricBlockCard({ title, block, missingRHref }: MetricBlockCardProps) {
   const trades = block.metrics.trades?.value
   return (
     <Card as="article" aria-label={title} className="flex flex-col gap-2 px-5 py-4">
@@ -52,7 +49,6 @@ export function MetricBlockCard({ title, block, currency, missingRHref }: Metric
                 key={name}
                 name={name}
                 metric={metric}
-                currency={currency}
                 trades={typeof trades === 'number' ? trades : null}
                 missingRHref={missingRHref}
               />
@@ -69,18 +65,17 @@ export function MetricBlockCard({ title, block, currency, missingRHref }: Metric
 interface MetricRowProps {
   name: MetricName
   metric: MetricValue
-  currency: string | null
   trades: number | null
   missingRHref?: string
 }
 
-function MetricRow({ name, metric, currency, trades, missingRHref }: MetricRowProps) {
+function MetricRow({ name, metric, trades, missingRHref }: MetricRowProps) {
   const norm = formatNorm(metric)
   const deviationText = metric.deviation === 'worse' ? b.worse : metric.deviation === 'better' ? b.better : null
   return (
     <tr data-metric={name} data-deviation={metric.deviation ?? undefined} className="border-t border-divider first:border-t-0">
       <th scope="row" className={cn(TD, 'pl-0 text-left font-normal text-ink-muted')}>
-        {MONEY_LABELS.has(name) ? uk.digests.withCurrency(b.metrics[name], currency) : b.metrics[name]}
+        {b.metrics[name]}
         {name === 'total_r' && metric.n !== undefined && trades !== null && (
           <RCoverage n={metric.n} trades={trades} href={missingRHref} />
         )}
@@ -117,8 +112,8 @@ function TradeLine({ label, trade }: { label: string; trade: TradeRef | null }) 
       <Link to={describePath(trade.trade_id)} className="type-symbol text-lavender underline underline-offset-2">
         {trade.symbol}
       </Link>
-      <span className={cn('num', pnlClass(trade.net_pnl))}>{formatSignedMoney(trade.net_pnl)}</span>
-      <span className="num">{formatR(trade.r_multiple)}</span>
+      <span className={cn('num', trade.r_multiple !== null && pnlClass(trade.r_multiple))}>{formatR(trade.r_multiple)}</span>
+      {trade.pnl_pct !== null && <span className={cn('num', pnlClass(trade.pnl_pct))}>{formatPct(trade.pnl_pct)}</span>}
       <span className="num text-ink-muted">{formatShortDateTimeBrussels(trade.close_time)}</span>
     </p>
   )

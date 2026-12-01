@@ -7,7 +7,6 @@ export interface HomeCharts {
   from: string
   to: string
   currency: string | null
-  account_size: string | null
   trades: number
   equity: { time: string; cum_pnl: string; cum_pct: string | null }[]
   daily: { day: string; net_pnl: string; pct: string | null; trades: number }[]

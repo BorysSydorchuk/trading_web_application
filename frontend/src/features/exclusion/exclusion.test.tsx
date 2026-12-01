@@ -6,7 +6,6 @@ import { fixtureTrade } from '@/features/describe/trade.fixture'
 import { formatPct } from '@/features/dashboard/format'
 import { AccountTotalLine, ExcludedTrades } from '@/features/digests/ExcludedTrades'
 import { TradesTable } from '@/features/journal/TradesTable'
-import { formatSignedMoney } from '@/features/trades/format'
 import type { TradeDetail } from '@/features/trades/types'
 import { uk } from '@/i18n/uk'
 import { renderWithProviders } from '@/test/render'
@@ -124,11 +123,8 @@ describe('Digest excluded block', () => {
   it('lists excluded trades and the account total', () => {
     renderWithProviders(
       <ExcludedTrades
-        currency="USD"
         block={{
           trades: 1,
-          net_pnl: '-50.00',
-          account_net_pnl: '50.00',
           items: [
             {
               trade_id: 3,
@@ -136,7 +132,8 @@ describe('Digest excluded block', () => {
               account_name: 'Alpha',
               symbol: 'XAUUSD',
               close_time: '2026-11-11T09:00:00Z',
-              net_pnl: '-50.00',
+              pnl_pct: '-0.5000',
+              r_multiple: '-0.5000',
               reason: REASON,
             },
           ],
@@ -144,14 +141,16 @@ describe('Digest excluded block', () => {
       />,
     )
 
-    expect(screen.getByRole('heading', { name: uk.digests.excluded.summary(1, `${formatSignedMoney('-50.00')} USD`) })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: uk.digests.excluded.summary(1) })).toBeInTheDocument()
+    expect(screen.getByText(formatPct('-0.5000'))).toHaveClass('text-loss')
+    expect(screen.getByText('−0.50R')).toHaveClass('text-loss')
     expect(screen.getByText(REASON)).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'XAUUSD' })).toBeInTheDocument()
   })
 
   it('keeps the account total out of the excluded block (it is a line under the strategy result)', () => {
     renderWithProviders(
-      <ExcludedTrades currency="USD" block={{ trades: 1, net_pnl: '-50.00', account_net_pnl: '50.00', account_net_pnl_pct: '0.5000', items: [] }} />,
+      <ExcludedTrades block={{ trades: 1, account_net_pnl_pct: '0.5000', items: [] }} />,
     )
     expect(screen.queryByText(uk.digests.excluded.accountTotal, { exact: false })).not.toBeInTheDocument()
     expect(screen.queryByTestId('excluded-account-pct')).not.toBeInTheDocument()
@@ -160,32 +159,31 @@ describe('Digest excluded block', () => {
   it('shows «Разом по рахунках (з виключеними)» with its percent when the snapshot has it', () => {
     renderWithProviders(
       <AccountTotalLine
-        currency="USD"
-        block={{ trades: 1, net_pnl: '-50.00', account_net_pnl: '-50.00', account_net_pnl_pct: '-0.5000', items: [] }}
+        block={{ trades: 1, account_net_pnl_pct: '-0.5000', items: [] }}
       />,
     )
-    expect(screen.getByTestId('digest-account-total')).toHaveTextContent(`${uk.digests.excluded.accountTotal}: ${formatSignedMoney('-50.00')} USD`)
+    expect(screen.getByTestId('digest-account-total')).toHaveTextContent(`${uk.digests.excluded.accountTotal}: ${formatPct('-0.5000')}`)
     const pct = screen.getByTestId('excluded-account-pct')
-    expect(pct).toHaveTextContent(uk.digests.excluded.accountPct(formatPct('-0.5000')))
+    expect(pct).toHaveTextContent(formatPct('-0.5000'))
     expect(pct).toHaveClass('text-loss')
   })
 
   it('shows no percent for older snapshots without account_net_pnl_pct (or null)', () => {
     const { unmount } = renderWithProviders(
-      <AccountTotalLine currency="USD" block={{ trades: 1, net_pnl: '-50.00', account_net_pnl: '50.00', items: [] }} />,
+      <AccountTotalLine block={{ trades: 1, items: [] }} />,
     )
     expect(screen.getByTestId('digest-account-total')).toBeInTheDocument()
     expect(screen.queryByTestId('excluded-account-pct')).not.toBeInTheDocument()
     unmount()
     renderWithProviders(
-      <AccountTotalLine currency="USD" block={{ trades: 1, net_pnl: '-50.00', account_net_pnl: '50.00', account_net_pnl_pct: null, items: [] }} />,
+      <AccountTotalLine block={{ trades: 1, account_net_pnl_pct: null, items: [] }} />,
     )
     expect(screen.queryByTestId('excluded-account-pct')).not.toBeInTheDocument()
   })
 
   it('renders nothing without excluded trades', () => {
     renderWithProviders(
-      <ExcludedTrades currency="USD" block={{ trades: 0, net_pnl: '0.00', account_net_pnl: '10.00', items: [] }} />,
+      <ExcludedTrades block={{ trades: 0, items: [] }} />,
     )
     expect(screen.queryByRole('heading')).not.toBeInTheDocument()
     expect(screen.queryByRole('table')).not.toBeInTheDocument()

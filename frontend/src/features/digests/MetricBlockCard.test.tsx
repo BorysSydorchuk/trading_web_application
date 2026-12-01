@@ -11,7 +11,7 @@ describe('«Сума R» coverage link (PM 2026-11-14)', () => {
   it('links n/N to the trades without R when R covers fewer trades', async () => {
     // fixture: 4 trades, total_r over n = 3
     const { user, router } = renderWithProviders(
-      <MetricBlockCard title="Разом" block={fixtureBlock()} currency="USD" missingRHref={HREF} />,
+      <MetricBlockCard title="Разом" block={fixtureBlock()} missingRHref={HREF} />,
       { routes: [{ path: '/journal', element: <span data-testid="journal" /> }] },
     )
 
@@ -29,7 +29,7 @@ describe('«Сума R» coverage link (PM 2026-11-14)', () => {
     if (!totalR) throw new Error('fixture has total_r')
     const full = { ...block, metrics: { ...block.metrics, total_r: { ...totalR, n: 4 } } }
 
-    renderWithProviders(<MetricBlockCard title="Разом" block={full} currency="USD" missingRHref={HREF} />)
+    renderWithProviders(<MetricBlockCard title="Разом" block={full} missingRHref={HREF} />)
 
     expect(screen.getByText('(за 4/4 угод)')).toBeInTheDocument()
     expect(screen.queryByRole('link', { name: /без R/ })).not.toBeInTheDocument()

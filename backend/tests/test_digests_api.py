@@ -26,7 +26,7 @@ Response shape pinned here (additions to api.md are marked NEW):
   net_pnl, total_r}, counter: {...}}}``. Weekly digest: daily = pre_london/pre_ny notes inside
   the week, weekly = the week's note, monthly = the note of the month of the period start (NEW).
 - ``charts``: ``{equity: {combined: [{time, cum_pnl}], by_account: [{account_id, points}]},
-  r_distribution: [{lower, upper, count}], hour_heatmap: [{weekday, hour, trades, net_pnl}]}``.
+  r_distribution: [{lower, upper, count}], hour_heatmap: [{weekday, hour, trades, total_r}]}``.
 - Mixed currencies among the accounts that have a trade in the period -> 409 ``mixed_currency``
   (NEW scope decision).
 - Periods with no trades are generated normally (zeros, ``norm_available`` as usual).
@@ -151,11 +151,10 @@ def fixture_week(session: Session) -> dict[str, Trade]:
     t4  B   -100  -1.0   Wed 10:00   GER40   -      -
     t5  A      0   0.0   Thu 10:00   XAUUSD  -      -         (breakeven)
     t6  A   +100  none   Fri 10:00   EURUSD  -      -         (no R)
-    Excluded: archived account trade, open trade, previous Sunday 23:30 Brussels (22:30 UTC),
+    Left out: open trade, previous Sunday 23:30 Brussels (22:30 UTC),
     next Monday 00:30 Brussels (Sun 23:30 UTC).
     """
     a, b = accounts(session)
-    old = add_account(session, "Old", 3, status="archived", reference_balance=D("5000.00"))
     t1 = closed(
         session, a, datetime(2026, 11, 9, 9, tzinfo=UTC), "200.00", "2.0",
         entry_model="ob", bias_alignment="aligned", bias_alignment_weekly="aligned",
@@ -178,7 +177,6 @@ def fixture_week(session: Session) -> dict[str, Trade]:
     )  # fmt: skip
     t5 = closed(session, a, datetime(2026, 11, 12, 10, tzinfo=UTC), "0.00", "0.0")
     t6 = closed(session, a, datetime(2026, 11, 13, 10, tzinfo=UTC), "100.00", None, symbol="EURUSD")
-    closed(session, old, datetime(2026, 11, 10, 10, tzinfo=UTC), "-5000.00", "-9.0")
     add_trade(
         session, a, status="open", close_time=None, net_pnl=None, gross_pnl=None,
         open_time=datetime(2026, 11, 13, 9, tzinfo=UTC),
@@ -347,10 +345,10 @@ def test_fixture_week_matches_the_hand_calculation(
     assert m["avg_win_r"]["value"] == "2.5000"  # (2+3)/2
     assert m["avg_loss_r"]["value"] == "-1.0000"
     assert m["expectancy_r"]["value"] == "0.6000"  # 3 / 5
-    assert m["profit_factor"]["value"] == "3.0000"  # 600 / 200
+    assert m["profit_factor"]["value"] == "2.5000"  # (2+3) R / (1+1) R
     assert m["max_drawdown"]["value"] == "100.00"
-    assert m["net_pnl_pct"]["value"] == "1.3333"  # 400 / (10 000 + 20 000)
-    assert m["max_drawdown_pct"]["value"] == "0.3333"
+    assert m["net_pnl_pct"]["value"] == "1.5000"  # (2 % + 1 %) / 2, not 400 / 30 000
+    assert m["max_drawdown_pct"]["value"] == "0.5000"  # average curve: 1 -> 0.5 %
 
 
 def test_best_and_worst_trade_in_the_combined_block(
@@ -359,10 +357,13 @@ def test_best_and_worst_trade_in_the_combined_block(
     block = digest(client)["metrics"]["combined"]
 
     assert block["best_trade"]["trade_id"] == fixture_week["t3"].id
-    assert block["best_trade"]["net_pnl"] == "300.00"
+    assert block["best_trade"]["r_multiple"] == "3.0000"
+    assert block["best_trade"]["pnl_pct"] == "1.5000"  # 300 of its 20 000
+    assert "net_pnl" not in block["best_trade"]
     assert block["best_trade"]["symbol"] == "GER40"
     assert block["worst_trade"]["trade_id"] == fixture_week["t2"].id  # tie with t4: earlier close
-    assert block["worst_trade"]["net_pnl"] == "-100.00"
+    assert block["worst_trade"]["r_multiple"] == "-1.0000"
+    assert block["worst_trade"]["pnl_pct"] == "-1.0000"
 
 
 def test_by_account_blocks_have_their_own_numbers_in_account_order(
@@ -387,7 +388,7 @@ def test_by_account_blocks_have_their_own_numbers_in_account_order(
     assert beta["profit_factor"]["value"] == "3.0000"
 
 
-def test_only_non_archived_accounts_closed_trades_by_brussels_close_date(
+def test_only_closed_trades_by_brussels_close_date(
     client: TestClient, fixture_week: dict[str, Trade], set_now: Callable[..., None]
 ) -> None:
     body = digest(client)
@@ -477,6 +478,7 @@ def test_symbol_breakdown_uses_canonical_symbols_with_formatted_numbers(
         "trades": 2,
         "net_pnl": "200.00",
         "total_r": "2.0000",
+        "r_n": 2,
         "win_rate": "50.0000",
     }
 
@@ -566,10 +568,13 @@ def test_rules_section_counts_violations_trades_and_signed_pnl(
     rules = digest(client)["metrics"]["rules"]
 
     assert rules["rules"] == [
-        {"rule_key": "max_risk_pct", "violations": 2, "trades": 2, "pnl": "-200.00"},
-        {"rule_key": "min_planned_rr", "violations": 1, "trades": 1, "pnl": "-100.00"},
-    ]
+        {"rule_key": "max_risk_pct", "violations": 2, "trades": 2, "pnl": "-200.00",
+         "total_r": "-2.0000", "r_n": 2},
+        {"rule_key": "min_planned_rr", "violations": 1, "trades": 1, "pnl": "-100.00",
+         "total_r": "-1.0000", "r_n": 1},
+    ]  # fmt: skip
     assert (rules["violated_trades"], rules["violated_pnl"]) == (2, "-200.00")
+    assert (rules["violated_total_r"], rules["violated_r_n"]) == ("-2.0000", 2)
 
 
 def test_bias_sections_daily_weekly_monthly(
@@ -589,14 +594,44 @@ def test_bias_sections_daily_weekly_monthly(
 
     assert list(bias) == ["daily", "weekly", "monthly"]
     assert bias["daily"]["accuracy"] == {"value": "66.6667", "marked": 3, "total": 4}
-    assert bias["daily"]["aligned"] == {"trades": 2, "net_pnl": "500.00", "total_r": "5.0000"}
-    assert bias["daily"]["counter"] == {"trades": 1, "net_pnl": "-100.00", "total_r": "-1.0000"}
+    assert bias["daily"]["aligned"] == {
+        "trades": 2,
+        "net_pnl": "500.00",
+        "total_r": "5.0000",
+        "r_n": 2,
+    }
+    assert bias["daily"]["counter"] == {
+        "trades": 1,
+        "net_pnl": "-100.00",
+        "total_r": "-1.0000",
+        "r_n": 1,
+    }
     assert bias["weekly"]["accuracy"] == {"value": "100.0000", "marked": 1, "total": 1}
-    assert bias["weekly"]["aligned"] == {"trades": 2, "net_pnl": "100.00", "total_r": "1.0000"}
-    assert bias["weekly"]["counter"] == {"trades": 1, "net_pnl": "300.00", "total_r": "3.0000"}
+    assert bias["weekly"]["aligned"] == {
+        "trades": 2,
+        "net_pnl": "100.00",
+        "total_r": "1.0000",
+        "r_n": 2,
+    }
+    assert bias["weekly"]["counter"] == {
+        "trades": 1,
+        "net_pnl": "300.00",
+        "total_r": "3.0000",
+        "r_n": 1,
+    }
     assert bias["monthly"]["accuracy"] == {"value": "0.0000", "marked": 2, "total": 2}
-    assert bias["monthly"]["aligned"] == {"trades": 0, "net_pnl": "0.00", "total_r": "0.0000"}
-    assert bias["monthly"]["counter"] == {"trades": 2, "net_pnl": "100.00", "total_r": "1.0000"}
+    assert bias["monthly"]["aligned"] == {
+        "trades": 0,
+        "net_pnl": "0.00",
+        "total_r": "0.0000",
+        "r_n": 0,
+    }
+    assert bias["monthly"]["counter"] == {
+        "trades": 2,
+        "net_pnl": "100.00",
+        "total_r": "1.0000",
+        "r_n": 2,
+    }
 
 
 def test_bias_accuracy_is_null_without_entries(
@@ -631,7 +666,7 @@ def test_charts_equity_r_distribution_and_heatmap(
     assert sum(buckets.values()) == 5  # t6 has no R
     assert buckets["-1.0000"] == 2 and buckets["3.0000"] == 1  # noqa: PT018
     cells = {(c["weekday"], c["hour"]): c for c in charts["hour_heatmap"]}
-    assert cells[(0, 9)] == {"weekday": 0, "hour": 9, "trades": 1, "net_pnl": "200.00"}
+    assert cells[(0, 9)] == {"weekday": 0, "hour": 9, "trades": 1, "total_r": "2.0000"}
 
 
 def test_mixed_currencies_in_the_period_are_409(
@@ -806,9 +841,9 @@ def test_list_is_newest_first_filtered_by_kind_with_summary_numbers(
     item = weekly[0]
     assert set(item) == {
         "id", "kind", "period_start", "period_end", "generated_at", "trades", "net_pnl",
-        "net_pnl_pct", "total_r", "win_rate", "reviewed", "reviewed_at",
+        "net_pnl_pct", "total_r", "win_rate", "reviewed", "reviewed_at", "unviewed",
     }  # fmt: skip
-    assert (item["trades"], item["net_pnl"], item["net_pnl_pct"]) == (6, "400.00", "1.3333")
+    assert (item["trades"], item["net_pnl"], item["net_pnl_pct"]) == (6, "400.00", "1.5000")
     assert (item["total_r"], item["win_rate"], item["reviewed"]) == ("3.0000", "50.0000", False)
 
 
@@ -1161,17 +1196,18 @@ def test_nothing_is_suggested_for_periods_before_the_first_closed_trade(
     assert suggestion(client) == {"weekly": None, "monthly": None}
 
 
-def test_open_and_archived_trades_do_not_start_the_history(
+def test_an_open_trade_does_not_start_the_history_but_an_archived_accounts_one_does(
     client: TestClient, session: Session, set_now: Callable[..., None]
 ) -> None:
     a = add_account(session, "Alpha", 1, reference_balance=ROOT_SIZE)
     old = add_account(session, "Old", 2, status="archived")
     add_trade(session, a, status="open", close_time=None, net_pnl=None, gross_pnl=None,
               open_time=datetime(2026, 11, 2, 9, tzinfo=UTC))  # fmt: skip
-    closed(session, old, datetime(2026, 11, 2, 10, tzinfo=UTC), "10.00", "1.0")
     set_now(datetime(2026, 11, 6, 15, 0, tzinfo=UTC))
-
     assert weekly_of(client) is None
+
+    closed(session, old, datetime(2026, 11, 2, 10, tzinfo=UTC), "10.00", "1.0")
+    assert weekly_of(client) == "2026-11-02"
 
 
 def test_monthly_from_16_brussels_on_the_last_weekday_of_the_month(
@@ -1234,23 +1270,22 @@ def test_small_r_trade_counts_as_breakeven_in_the_digest(
     assert m["avg_loss_r"]["value"] is None
 
 
-def test_all_accounts_digest_has_both_percent_lines(
+def test_all_accounts_digest_has_only_the_average_percent(
     client: TestClient, fixture_week: dict[str, Trade]
 ) -> None:
     """PM 2026-11-27: Alpha 10 000 +200 (+2 %), Beta 20 000 +200 (+1 %)."""
     line = digest(client)["metrics"]["account_pct"]
     assert line == {
         "accounts": 2,
-        "size_weighted": "1.3333",  # 400 / 30 000: «% від суми рахунків»
-        "equal_weighted": "1.5000",  # (2 + 1) / 2: «середнє по рахунках», as «Головна»
+        "equal_weighted": "1.5000",  # (2 + 1) / 2: «середнє по рахунках», not 400 / 30 000
     }
 
 
-def test_one_account_digest_percent_lines_are_equal(client: TestClient, session: Session) -> None:
+def test_one_account_digest_percent_is_its_own(client: TestClient, session: Session) -> None:
     alpha, _ = accounts(session)
     closed(session, alpha, datetime(2026, 11, 10, 10, tzinfo=UTC), "150.00", "1.5")
     line = digest(client)["metrics"]["account_pct"]
-    assert line == {"accounts": 1, "size_weighted": "1.5000", "equal_weighted": "1.5000"}
+    assert line == {"accounts": 1, "equal_weighted": "1.5000"}
 
 
 def test_an_account_whose_only_trade_is_excluded_still_counts(
@@ -1264,7 +1299,7 @@ def test_an_account_whose_only_trade_is_excluded_still_counts(
 
     line = digest(client)["metrics"]["account_pct"]
 
-    assert line == {"accounts": 2, "size_weighted": "1.6667", "equal_weighted": "1.5000"}
+    assert line == {"accounts": 2, "equal_weighted": "1.5000"}
 
 
 def test_a_counted_account_without_a_size_gives_no_percent(
@@ -1277,7 +1312,7 @@ def test_a_counted_account_without_a_size_gives_no_percent(
 
     line = digest(client)["metrics"]["account_pct"]
 
-    assert line == {"accounts": 2, "size_weighted": None, "equal_weighted": None}
+    assert line == {"accounts": 2, "equal_weighted": None}
 
 
 def test_equal_weighted_matches_the_home_charts_total_for_the_same_week(

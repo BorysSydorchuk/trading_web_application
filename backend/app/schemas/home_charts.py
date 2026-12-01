@@ -36,7 +36,6 @@ class HomeCharts(BaseModel):
     from_: date = Field(alias="from")
     to: date
     currency: str | None
-    account_size: Money | None
     trades: int
     equity: list[EquityPointOut]
     daily: list[DayPnlOut]

@@ -43,6 +43,23 @@ def _make_old(session: Session, digest_id: int, *, summary: bool) -> None:
     session.commit()
 
 
+def test_a_snapshot_that_only_lacks_the_new_keys_is_not_changed(
+    client: TestClient, session: Session, week: dict[str, object]
+) -> None:
+    weekly = create(client, "weekly", WEEK)
+    row = stored(session, weekly["id"])
+    row.metrics = {k: v for k, v in row.metrics.items() if k != "pct_basis"}
+    row.ai_summary = "Факт: 3 угоди."
+    session.commit()
+
+    result = run(session, apply=True, now=LATER, out=io.StringIO())
+
+    assert result == [(weekly["id"], False)]
+    row = stored(session, weekly["id"])
+    assert row.ai_summary_stale_at is None
+    assert row.metrics["pct_basis"] == "equal_weighted"
+
+
 def test_apply_recomputes_old_numbers_keeps_texts_and_marks_summary_stale(
     client: TestClient, session: Session, week: dict[str, object]
 ) -> None:
@@ -175,3 +192,35 @@ def test_main_fails_readably_and_writes_nothing(
     assert "нічого не змінено" in capsys.readouterr().err
     digest = stored(session, weekly["id"])
     assert digest.metrics["combined"]["metrics"]["net_pnl_pct"] == {"value": "7.2879"}
+
+
+def test_apply_makes_no_ai_call_and_rewrites_only_the_numbers(
+    client: TestClient,
+    session: Session,
+    week: dict[str, object],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """PM 2026-12-01: metrics and their bookkeeping (generated_at, the stale mark, updated_at)
+    change; every other column keeps its value and no model call is made."""
+
+    def no_call(*args: object, **kwargs: object) -> None:
+        raise AssertionError("AI call")
+
+    monkeypatch.setattr("app.services.ai.digest_summary.call_model", no_call)
+    monkeypatch.setattr("app.services.ai.extraction.call_model", no_call)
+    weekly = create(client, "weekly", WEEK)
+    _make_old(session, weekly["id"], summary=True)
+    row = stored(session, weekly["id"])
+    row.viewed_at = row.reviewed_at = LATER
+    row.what_to_fix = "ризик"
+    session.commit()
+    session.refresh(row)
+    columns = [c.key for c in row.__table__.columns]
+    before = {key: getattr(row, key) for key in columns}
+
+    run(session, apply=True, now=LATER, out=io.StringIO())
+
+    after = stored(session, weekly["id"])
+    changed = {key for key in columns if getattr(after, key) != before[key]}
+    assert "metrics" in changed
+    assert changed <= {"metrics", "generated_at", "ai_summary_stale_at", "updated_at"}

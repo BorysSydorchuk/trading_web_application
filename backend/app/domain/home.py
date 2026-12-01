@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
 
+from app.domain import equal_weight as ew
 from app.domain import home_charts as hc
 from app.domain.digest_metrics import _origin
 from app.models.enums import Direction
@@ -26,7 +27,7 @@ ROLLING_TRADES = KPI_POINTS + hc.ROLLING_WINDOW - 1
 @dataclass(frozen=True)
 class DrawdownPoint:
     time: datetime
-    pct: Decimal  # <= 0, percent of the account size
+    pct: Decimal  # <= 0, combined percent (equal-weighted)
 
 
 @dataclass(frozen=True)
@@ -40,16 +41,13 @@ def month_start(day: date) -> date:
     return day.replace(day=1)
 
 
-def drawdown(trades: Iterable[hc.ChartTrade], start: date, size: Decimal) -> list[DrawdownPoint]:
-    """Running P&L from 0 at Brussels midnight of ``start``; each point is (running - peak
-    so far) / size x 100. The peak starts at 0, so the curve is never above 0."""
-    points = [DrawdownPoint(_origin(start), ZERO)]
-    running = peak = ZERO
-    for t in sorted(trades, key=lambda t: (t.close_time, t.id)):
-        running += t.net_pnl
-        peak = max(peak, running)
-        points.append(DrawdownPoint(t.close_time, (running - peak) / size * HUNDRED))
-    return points
+def drawdown(trades: Iterable[hc.ChartTrade], start: date, base: ew.Basis) -> list[DrawdownPoint]:
+    """Running combined percent (`app.domain.equal_weight`) from 0 at Brussels midnight of
+    ``start``; each point is the percent minus the peak so far (never above 0)."""
+    items = ew.ordered(trades)
+    times = [_origin(start), *(t.close_time for t in items)]
+    falls = ew.drawdowns(ew.cumulative_exact(items, base))
+    return [DrawdownPoint(time, pct) for time, pct in zip(times, falls, strict=True)]
 
 
 def _sign(direction: str) -> Decimal:
@@ -111,15 +109,17 @@ def closest_to_daily_stop[T](items: Sequence[T], room: Callable[[T], Decimal | N
 
 def open_totals(
     pnls: Sequence[Decimal | None],
-    risks: Sequence[Decimal | None],
+    risks: Sequence[tuple[int, Decimal | None]],
     times: Sequence[datetime | None],
 ) -> OpenTotals:
-    """Sum of the open positions; a total is None when any part is unknown (a partial sum
-    would understate P&L or risk). ``price_time`` = the oldest live price time."""
+    """Totals of the open positions; a total is None when any part is unknown (a partial sum
+    would understate P&L or risk). Risk: (account id, % of that account's size) -> summed per
+    account, then averaged over the accounts with a position (owner rule 2026-12-01).
+    ``price_time`` = the oldest live price time."""
     known_times = [t for t in times if t is not None]
     return OpenTotals(
         pnl=None if None in pnls else sum((p for p in pnls if p is not None), ZERO),
-        risk_pct=None if None in risks else sum((r for r in risks if r is not None), ZERO),
+        risk_pct=ew.average_pct(risks) if risks else ZERO,
         price_time=min(known_times) if known_times and len(known_times) == len(times) else None,
     )
 
