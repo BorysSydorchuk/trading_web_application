@@ -30,12 +30,11 @@ db-up:
 migrate:
 	cd backend && uv run python -m app.tools.migrate
 
-# Owner rule 2026-11-24 (this laptop): free-RAM check first (>= 3 GB, re-checked up to
-# 10 min, then a report instead of a start), then 2 pytest and 2 vitest workers.
-check: gate-ram lint typecheck test
-
-gate-ram:
-	cd backend && uv run python ../scripts/gate_ram_check.py
+# Owner rules 2026-11-24 / 2026-12-01 (this laptop): free-RAM check first, then lint, typecheck
+# and test with 2 pytest and 2 vitest workers (>= 3 GB free) or 1 and 1 (2-3 GB); under 2 GB it
+# re-checks for up to 10 min, then reports instead of starting. The script runs the steps.
+check:
+	cd backend && uv run python ../scripts/gate_ram_check.py --make "$(MAKE)"
 
 lint: lint-backend lint-frontend
 
@@ -59,7 +58,8 @@ test: test-backend test-frontend
 
 # Tests build their own schema on the test DB(s); only Postgres must be up (never migrates the
 # dev DB). -n auto: pytest-xdist, one test database per worker (tests/conftest.py).
-# Default 2 + 2 workers at all hours (owner rule 2026-11-24); override per run if ever needed.
+# Default 2 + 2 workers at all hours (owner rule 2026-11-24); `make check` sets 1 + 1 at 2-3 GB of
+# free RAM; override per run if ever needed.
 PYTEST_WORKERS ?= 2
 VITEST_WORKERS ?= 2
 # No Docker prerequisite since the native PostgreSQL move (2026-11-20): the native service starts
