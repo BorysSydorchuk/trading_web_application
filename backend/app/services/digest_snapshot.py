@@ -387,3 +387,21 @@ def without_legacy_pct(metrics: Mapping[str, Any]) -> Json:
         kept = _mapping(shown["account_pct"]).items()
         shown["account_pct"] = {k: v for k, v in kept if k != "size_weighted"}
     return shown
+
+
+_NUMBER_PARTS = ("combined", "by_account", "breakdowns", "bias", "excluded", "trade_ids")
+
+
+def shown_numbers(metrics: Mapping[str, Any]) -> Json:
+    """The numbers a summary talks about, for «did the numbers change»: without the chart
+    points and the keys added later (``pct_basis``, R of the rules), so a recompute with equal
+    numbers does not mark a saved AI summary stale."""
+    rules = _mapping(metrics.get("rules"))
+    return {
+        **{key: metrics.get(key) for key in _NUMBER_PARTS},
+        "rules": [
+            {k: row.get(k) for k in ("rule_key", "violations", "trades", "pnl")}
+            for row in _rows(rules.get("rules"))
+        ],
+        "violated": (rules.get("violated_trades"), rules.get("violated_pnl")),
+    }

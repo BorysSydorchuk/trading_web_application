@@ -56,7 +56,8 @@ tier L reviewers because it has a migration (`c5a9d2e7b314`) and % math.
 - Limit: a bare amount without a currency («втратив 500») in a journal text cannot be told from
   another number; the prompt tells the model to leave it out.
 - Output check `domain/money_text.py`: `$ € £`, a number next to USD/EUR/GBP/дол/долар/євро/бакс,
-  «дол.», «доларів». EURUSD, EUR/USD, «USD 14:30» do not count. The flag
+  «дол.», «доларів», common number words («сто USD»). EURUSD, EUR/USD, «USD 14:30», «EUR +2R»
+  do not count. «100K» and «рахунок 100 000» in a text are cut too. The flag
   `ai_summary_has_money` is computed on read, so old summaries get it too. No retry, no batch.
 
 ## Unviewed digests
@@ -66,8 +67,11 @@ tier L reviewers because it has a migration (`c5a9d2e7b314`) and % math.
   Regenerate, exclusion recompute and `recompute_digests` never touch it.
 - Badge = closed weeks + months not opened, including closed periods with trades whose digest is
   not created yet (it is created on opening).
-- Migration: periods already closed are marked viewed (a digest row exists only because its page
-  was opened), so the badge starts at 0; the week 30.11–06.12 appears on Monday 07.12.
+- Migration: digests generated or reviewed after their period ended are marked viewed (a row
+  exists only because its page was opened). On the live list of 2026-12-01 that is every closed
+  one, so the badge starts at 0; the week 30.11–06.12 appears on Monday 07.12.
+- Periods without a saved digest count only from 2026-12-01 (`UNVIEWED_SINCE`), and not when their
+  trades are in two currencies (such a digest cannot be created).
 
 ## Saved digests
 

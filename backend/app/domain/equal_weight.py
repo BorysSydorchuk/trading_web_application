@@ -91,12 +91,15 @@ def ordered[T: PctTrade](trades: Iterable[T]) -> list[T]:
 
 
 def cumulative_exact(trades: Iterable[PctTrade], base: Basis) -> list[Decimal]:
-    """Running combined percent, unrounded: 0 first, then one value per trade."""
-    running = _ZERO
+    """Running combined percent, unrounded: 0 first, then one value per trade.
+
+    Money is summed per account first, so one account gives exactly its own percent.
+    """
+    pnl: dict[int, Decimal] = {}
     out = [_ZERO]
     for t in ordered(trades):
-        running += base.share(t.account_id, t.net_pnl)
-        out.append(running)
+        pnl[t.account_id] = pnl.get(t.account_id, _ZERO) + t.net_pnl
+        out.append(sum((base.share(a, value) for a, value in pnl.items()), _ZERO))
     return out
 
 
@@ -109,16 +112,9 @@ def cumulative(trades: Iterable[PctTrade], base: Basis | None) -> list[Decimal |
 
 
 def total_exact(trades: Iterable[PctTrade], base: Basis | None) -> Decimal | None:
-    """Combined percent of the trades, unrounded; None without a basis.
-
-    Money is summed per account first, so one account gives exactly its own percent.
-    """
-    if base is None:
-        return None
-    pnl: dict[int, Decimal] = {}
-    for t in trades:
-        pnl[t.account_id] = pnl.get(t.account_id, _ZERO) + t.net_pnl
-    return sum((base.share(a, value) for a, value in pnl.items()), _ZERO)
+    """Combined percent of the trades = the end of the curve, unrounded; None without a
+    basis."""
+    return None if base is None else cumulative_exact(trades, base)[-1]
 
 
 def drawdowns(curve: Iterable[Decimal]) -> list[Decimal]:

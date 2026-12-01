@@ -39,6 +39,7 @@ from app.services.digest_snapshot import (
     Scope,
     SnapshotInput,
     build_snapshot,
+    shown_numbers,
     without_legacy_pct,
 )
 from app.services.journal_options import effective_journal_fields
@@ -50,6 +51,10 @@ FRIDAY = 4
 # Journal field types without a digest breakdown (chart links).
 _NO_BREAKDOWN_TYPES = frozenset({"links"})
 _DAILY_BIAS_KINDS = (BiasKind.PRE_LONDON.value, BiasKind.PRE_NY.value)
+# The badge counts a period without a saved digest only when it ended on this day or later
+# (the feature started 2026-12-01): older history, or the history of an account added later,
+# never floods it. Saved digests always count.
+UNVIEWED_SINCE = date(2026, 12, 1)
 _KINDS: tuple[dm.PeriodKind, ...] = ("weekly", "monthly")
 
 
@@ -423,7 +428,7 @@ def _recompute(db: Session, digest: Digest, now: datetime) -> bool:
     summary gets the stale mark when the numbers changed."""
     kind: dm.PeriodKind = "weekly" if digest.kind == "weekly" else "monthly"
     metrics = _snapshot(db, kind, digest.period_start, digest.period_end)
-    changed = metrics != digest.metrics
+    changed = shown_numbers(metrics) != shown_numbers(digest.metrics)
     if digest.ai_summary and changed:
         digest.ai_summary_stale_at = now
     digest.metrics = metrics
@@ -592,17 +597,18 @@ def _created_items(
     return items
 
 
-def _closed_by_day(db: Session) -> list[tuple[date, int, Decimal]]:
-    """(Brussels close date, counted closed trades, net P&L) of non-archived accounts, one query."""
+def _closed_by_day(db: Session) -> list[tuple[date, str, int, Decimal]]:
+    """(Brussels close date, currency, counted closed trades, net P&L) of non-archived
+    accounts, one query."""
     day = cast(func.timezone(DEFAULT_TZ, Trade.close_time), Date).label("day")
     rows = db.execute(
-        select(day, func.count(Trade.id), func.sum(Trade.net_pnl))
+        select(day, Account.currency, func.count(Trade.id), func.sum(Trade.net_pnl))
         .join(Account, Account.id == Trade.account_id)
         # M8-01: like the created rows (strategy numbers), excluded trades are left out.
         .where(_not_archived(), _closed(), Trade.excluded_from_stats.is_(False))
-        .group_by(day)
+        .group_by(day, Account.currency)
     )
-    return [(d, int(n), total or Decimal(0)) for d, n, total in rows]
+    return [(d, currency, int(n), total or Decimal(0)) for d, currency, n, total in rows]
 
 
 def _virtual_items(
@@ -610,9 +616,11 @@ def _virtual_items(
 ) -> list[schemas.DigestListItem]:
     """Started periods with >= 1 closed trade and no created digest (``id`` null)."""
     totals: dict[tuple[dm.PeriodKind, date], tuple[int, Decimal]] = {}
-    for day, count, net in _closed_by_day(db):
+    currencies: dict[tuple[dm.PeriodKind, date], set[str]] = {}
+    for day, currency, count, net in _closed_by_day(db):
         for kind in kinds:
             key = (kind, dm.period_start(kind, day))
+            currencies.setdefault(key, set()).add(currency)
             n, total = totals.get(key, (0, Decimal(0)))
             totals[key] = (n + count, total + net)
     return [
@@ -629,7 +637,7 @@ def _virtual_items(
             win_rate=None,
             reviewed=False,
             reviewed_at=None,
-            unviewed=_is_closed(dm.period_end(kind, start), today),
+            unviewed=_virtual_unviewed(dm.period_end(kind, start), today, currencies[kind, start]),
         )
         for (kind, start), (count, net) in totals.items()
         if start <= today and (kind, start) not in created
@@ -659,6 +667,12 @@ def list_digests(db: Session, kind: dm.PeriodKind | None, now: datetime) -> sche
 def _is_closed(end: date, today: date) -> bool:
     """The (inclusive) period end is over in Brussels."""
     return end < today
+
+
+def _virtual_unviewed(end: date, today: date, currencies: set[str]) -> bool:
+    """A closed period without a saved digest. Two currencies: the digest cannot be created
+    (409 mixed_currency), so it could never be opened and cleared."""
+    return _is_closed(end, today) and end >= UNVIEWED_SINCE and len(currencies) == 1
 
 
 def mark_viewed(db: Session, digest_id: int, now: datetime) -> schemas.DigestOut:

@@ -5,7 +5,7 @@ and the `unviewed` flag of the list. One digest row = one period, whatever accou
 from __future__ import annotations
 
 from collections.abc import Callable, Iterator
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import Any
 
 import pytest
@@ -15,6 +15,7 @@ from sqlalchemy import Engine, inspect, text
 from sqlalchemy.orm import Session
 
 from app.models import Digest
+from app.services import digests as service
 from app.services.digests import recompute_all
 from tests.conftest import alembic_config
 from tests.test_digests_api import (  # noqa: F401  (fixtures are used by name)
@@ -27,11 +28,18 @@ from tests.test_digests_api import (  # noqa: F401  (fixtures are used by name)
     session,
     set_now,
 )
+from tests.test_trades_api import add_account
 
 IN_WEEK = datetime(2026, 11, 12, 14, tzinfo=UTC)  # Thursday of WEEK
 SUNDAY_LATE = datetime(2026, 11, 15, 22, 59, tzinfo=UTC)  # Sun 23:59 Brussels
 MONDAY = datetime(2026, 11, 15, 23, 0, tzinfo=UTC)  # Mon 00:00 Brussels: the week is closed
 DECEMBER = datetime(2026, 12, 1, 8, tzinfo=UTC)
+
+
+@pytest.fixture(autouse=True)
+def _since(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The tests use November 2026; the real start is checked apart."""
+    monkeypatch.setattr(service, "UNVIEWED_SINCE", date(2026, 11, 1))
 
 
 def unviewed(client: TestClient) -> int:
@@ -143,6 +151,39 @@ def accounts_first(session: Session) -> Any:
     return session.query(Account).order_by(Account.id).first()
 
 
+def test_old_periods_without_a_digest_do_not_flood_the_badge(
+    client: TestClient,
+    week_trade: None,
+    set_now: Callable[[datetime], None],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    set_now(DECEMBER)
+    assert unviewed(client) == 2
+    monkeypatch.setattr(service, "UNVIEWED_SINCE", date(2026, 12, 1))
+    assert unviewed(client) == 0
+    digest(client)  # a saved digest always counts
+    assert unviewed(client) == 1
+
+
+def test_a_two_currency_period_that_cannot_be_created_is_not_counted(
+    client: TestClient,
+    session: Session,
+    week_trade: None,
+    set_now: Callable[[datetime], None],
+) -> None:
+    euro = accounts_first(session)
+    closed(session, euro, datetime(2026, 11, 3, 10, tzinfo=UTC), "5.00", "0.1")  # week of 2 Nov
+    other = add_account(session, "Euro", 3)
+    other.currency = "EUR"
+    session.commit()
+    closed(session, other, IN_WEEK, "10.00", "0.1")
+    set_now(MONDAY)
+
+    assert flags(client)[("weekly", WEEK)] is False  # 409 mixed_currency: cannot be opened
+    assert flags(client)[("weekly", "2026-11-02")] is True
+    assert unviewed(client) == 1
+
+
 def test_unknown_digest_is_404(client: TestClient, set_now: Callable[..., None]) -> None:
     assert client.post("/api/digests/999/viewed").status_code == 404
 
@@ -169,9 +210,12 @@ def test_migration_marks_closed_periods_viewed_and_downgrade_drops(
             text(
                 "INSERT INTO digests (kind, period_start, period_end, generated_at, reviewed_at,"
                 " updated_at) VALUES"
-                " ('weekly', '2025-11-03', '2025-11-09', '2025-11-10T10:00Z', NULL, '2025-11-11Z'),"
+                " ('weekly', '2025-11-03', '2025-11-09', '2025-11-10T10:00Z', NULL,"
+                "  '2025-11-11T00:00Z'),"
                 " ('weekly', '2025-11-10', '2025-11-16', '2025-11-20T10:00Z', '2025-11-17T09:00Z',"
                 "  '2025-11-21Z'),"
+                " ('weekly', '2025-11-17', '2025-11-23', '2025-11-20T10:00Z', NULL, '2025-11-21Z'),"
+                " ('weekly', '2025-11-24', '2025-11-30', NULL, NULL, '2025-11-21Z'),"
                 " ('weekly', '2099-11-02', '2099-11-08', '2025-11-20T10:00Z', NULL, '2025-11-21Z')"
             )
         )
@@ -180,14 +224,16 @@ def test_migration_marks_closed_periods_viewed_and_downgrade_drops(
 
     with db_engine.connect() as conn:
         rows = conn.execute(
-            text("SELECT viewed_at, updated_at::date::text FROM digests ORDER BY period_start")
+            text("SELECT viewed_at, updated_at FROM digests ORDER BY period_start")
         ).all()
     assert [r[0] for r in rows] == [
         datetime(2025, 11, 10, 10, tzinfo=UTC),
-        datetime(2025, 11, 17, 9, tzinfo=UTC),
+        datetime(2025, 11, 20, 10, tzinfo=UTC),
+        None,  # last touched while the week was running
+        None,  # never generated
         None,  # still running: its final digest was not seen
     ]
-    assert rows[0][1] in ("2025-11-11", "2025-11-10")  # not bumped by the backfill
+    assert rows[0][1] == datetime(2025, 11, 11, tzinfo=UTC)  # not bumped by the backfill
 
     command.downgrade(alembic_config(), BEFORE)
 

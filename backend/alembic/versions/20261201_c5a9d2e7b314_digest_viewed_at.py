@@ -2,9 +2,11 @@
 
 Adds ``digests.viewed_at`` (timestamptz NULL): when the owner first opened the digest of a
 closed period. One digest row is one period (unique kind + period_start), so this is per period
-whatever account view was opened. Upgrade backfills it for the periods already closed: a digest
-row exists only because its page was opened (openings were not recorded before), so old periods
-do not flood the new badge. The backfill uses raw SQL and leaves ``updated_at`` unchanged.
+whatever account view was opened. Upgrade backfills it for digests generated or reviewed after
+their period ended: openings were not recorded before, and a digest row exists only because its
+page was opened, so old periods do not flood the new badge. A digest last touched while its
+period was still running stays unviewed. The backfill uses raw SQL and leaves ``updated_at``
+unchanged.
 Downgrade drops the column.
 
 Revision ID: c5a9d2e7b314
@@ -24,8 +26,8 @@ depends_on: str | Sequence[str] | None = None
 
 _BACKFILL = """
 UPDATE digests
-SET viewed_at = coalesce(reviewed_at, generated_at, created_at)
-WHERE period_end < (now() AT TIME ZONE 'Europe/Brussels')::date
+SET viewed_at = greatest(generated_at, reviewed_at)
+WHERE (greatest(generated_at, reviewed_at) AT TIME ZONE 'Europe/Brussels')::date > period_end
 """
 
 

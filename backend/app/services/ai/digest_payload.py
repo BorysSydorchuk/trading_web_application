@@ -3,18 +3,17 @@
 Owner rule 2026-12-01: the accounts differ in size, so USD figures mislead. The payload is a
 whitelist (never the raw snapshot): no P&L in money, no balance, no equity, no account size and
 no currency. Journal texts are the owner's words; currency amounts in them become «[сума]»
-(`app.domain.money_text`), and a size in an account name («FN 100K») is cut off.
+(`app.domain.money_text`), like a size («100K»); a size in an account name is cut off.
 """
 
 from __future__ import annotations
 
-import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any
 
-from app.domain.money_text import redact_money
+from app.domain.money_text import redact_money, redact_money_and_sizes, strip_sizes
 from app.services.digest_snapshot import without_legacy_pct
 
 type Json = dict[str, Any]
@@ -46,11 +45,6 @@ _RULE_KEYS = ("rule_key", "violations", "trades", "total_r", "r_n")
 _RULES_KEYS = ("violated_trades", "violated_total_r", "violated_r_n")
 _SIDE_KEYS = ("trades", "total_r")
 _ACCOUNT_PCT_KEYS = ("accounts", "equal_weighted")
-# «100K», «10к», «100 000», «$25,000» in an account name: the account size.
-_SIZE_IN_NAME = re.compile(
-    r"[$€£]?\b(?:\d+(?:[.,]\d+)?\s*[kк]\b|\d{1,3}(?:[\s.,_]?000)+\b)",
-    re.IGNORECASE,
-)
 
 
 @dataclass(frozen=True)
@@ -81,8 +75,8 @@ def _mapping(value: Any) -> Mapping[str, Any]:
 
 def _account_name(name: Any, account_id: Any) -> str:
     """The account name without its size; the name itself is the owner's text."""
-    text = redact_money(_SIZE_IN_NAME.sub(" ", name if isinstance(name, str) else ""))
-    return " ".join(text.split()) or f"Рахунок {account_id}"
+    text = strip_sizes(name) if isinstance(name, str) else ""
+    return text or f"Рахунок {account_id}"
 
 
 def _trade_result(trade: TradeTexts) -> Json:
@@ -129,11 +123,23 @@ def _accounts(snapshot: Mapping[str, Any], trades: Sequence[TradeTexts]) -> list
     return out
 
 
+def _clean_key(key: Any) -> Any:
+    """A breakdown key (an option text the owner edits) without currency amounts."""
+    if isinstance(key, list):
+        return [_clean_key(part) for part in key]
+    return redact_money(key) if isinstance(key, str) else key
+
+
+def _group(group: Mapping[str, Any]) -> Json:
+    picked = _pick(group, _GROUP_KEYS)
+    return picked | {"key": _clean_key(picked.get("key"))}
+
+
 def _breakdown(entry: Any) -> Json:
     source = _mapping(entry)
     return {
         **_pick(source, ("kind", "coverage")),
-        "groups": [_pick(group, _GROUP_KEYS) for group in _rows(source.get("groups"))],
+        "groups": [_group(group) for group in _rows(source.get("groups"))],
     }
 
 
@@ -179,7 +185,7 @@ def _clip(text: str) -> str:
 def trade_payload(trade: TradeTexts) -> Json | None:
     """The journal texts of one trade without currency amounts; None when it has no text."""
     texts = {
-        name: _clip(redact_money(value.strip()))
+        name: _clip(redact_money_and_sizes(value.strip()))
         for name in JOURNAL_TEXT_FIELDS
         if (value := getattr(trade, name)) and value.strip()
     }

@@ -80,6 +80,24 @@ describe('DigestPage', () => {
     expect(posts).toBe(1)
   })
 
+  it('reports again after «Оновити» when the first opening was before the period ended', async () => {
+    let posts = 0
+    serveDigest(fixtureDigest({ viewed_at: null }))
+    mockApi(
+      http.post('/api/digests/5/viewed', () => {
+        posts += 1
+        return HttpResponse.json(fixtureDigest({ viewed_at: null }))
+      }),
+      http.post('/api/digests', () => HttpResponse.json(fixtureDigest({ viewed_at: null, generated_at: '2026-11-16T07:00:00Z' }))),
+      http.get('/api/digests', () => HttpResponse.json({ items: [] })),
+      http.get('/api/digests/suggestion', () => HttpResponse.json({ weekly: null, monthly: null })),
+    )
+    const { user } = render()
+    await waitFor(() => expect(posts).toBe(1))
+    await user.click(screen.getByRole('button', { name: uk.digests.page.regenerate }))
+    await waitFor(() => expect(posts).toBe(2))
+  })
+
   it('moves a date inside the period to the period start', async () => {
     serveDigest()
     const { router } = render('/digests/weekly/2026-11-12')

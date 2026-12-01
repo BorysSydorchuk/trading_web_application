@@ -55,10 +55,12 @@ export function useReportViewed(digest: Digest) {
     },
     onError: showErrorToast,
   })
+  const { id, generated_at } = digest
   const pending = digest.viewed_at === null
   useEffect(() => {
-    if (pending) mutate(digest.id)
-  }, [digest.id, pending, mutate])
+    if (pending) mutate(id)
+    // generated_at: a page left open over the period end reports again after «Оновити».
+  }, [id, generated_at, pending, mutate])
 }
 
 export function useDigestList(kind: DigestKind) {

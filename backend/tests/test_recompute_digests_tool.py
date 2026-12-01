@@ -43,6 +43,23 @@ def _make_old(session: Session, digest_id: int, *, summary: bool) -> None:
     session.commit()
 
 
+def test_a_snapshot_that_only_lacks_the_new_keys_is_not_changed(
+    client: TestClient, session: Session, week: dict[str, object]
+) -> None:
+    weekly = create(client, "weekly", WEEK)
+    row = stored(session, weekly["id"])
+    row.metrics = {k: v for k, v in row.metrics.items() if k != "pct_basis"}
+    row.ai_summary = "Факт: 3 угоди."
+    session.commit()
+
+    result = run(session, apply=True, now=LATER, out=io.StringIO())
+
+    assert result == [(weekly["id"], False)]
+    row = stored(session, weekly["id"])
+    assert row.ai_summary_stale_at is None
+    assert row.metrics["pct_basis"] == "equal_weighted"
+
+
 def test_apply_recomputes_old_numbers_keeps_texts_and_marks_summary_stale(
     client: TestClient, session: Session, week: dict[str, object]
 ) -> None:

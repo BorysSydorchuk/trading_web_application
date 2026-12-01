@@ -4,9 +4,17 @@
 
 from __future__ import annotations
 
+import re
+import time
+
 import pytest
 
-from app.domain.money_text import has_money, redact_money
+from app.domain.money_text import (
+    has_money,
+    redact_money,
+    redact_money_and_sizes,
+    strip_sizes,
+)
 
 AMOUNTS = [
     "Чистий результат 150.00 USD.",
@@ -25,6 +33,19 @@ AMOUNTS = [
     "50 dollars",
     "результат у доларах",
     "100-USD",
+    "5 тисяч доларів",
+    "5 тисяч USD",
+    "2 тисячі євро",
+    "1.5 мільйона євро",
+    "P&L:100 USD",
+    "збиток:500 USD",
+    "USD: 120",
+    "7 USD/lot",
+    "500 USDT",
+    "1'250 USD",
+    "$1'250",
+    "сто USD",
+    "двадцять євро",
 ]
 NOT_AMOUNTS = [
     "",
@@ -40,6 +61,11 @@ NOT_AMOUNTS = [
     "Win rate 25% за 12 угод",
     "13:30 USD новини",
     "доля 5 угод",
+    "EUR +2R",
+    "EUR 3 угоди",
+    "GBP −1R за тиждень",
+    "EUR / USD 1.0850",
+    "3 EUR / USD",
 ]
 
 
@@ -65,5 +91,35 @@ def test_the_rest_of_the_text_is_kept() -> None:
     assert redact_money("Заробив $1,250.50 за день") == "Заробив [сума] за день"
 
 
-def test_a_long_text_of_numbers_is_fast() -> None:
-    assert not has_money("1 " * 5000)
+@pytest.mark.parametrize("text", ["1 " * 5000, "1" * 10000, "1," * 5000, "100 " * 2500])
+def test_a_long_text_of_numbers_is_fast(text: str) -> None:
+    started = time.perf_counter()
+    assert not has_money(text)
+    assert time.perf_counter() - started < 5  # generous: gate load
+
+
+def test_whole_amounts_are_cut_and_neighbours_kept() -> None:
+    assert redact_money("5 тисяч доларів") == "[сума]"
+    assert redact_money("1'250 USD і $1'250") == "[сума] і [сума]"
+    assert redact_money("$120 3 угоди") == "[сума] 3 угоди"
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["FN100K", "FTMO100k", "FN_10K", "100K_2step", "100kUSD", "FN 12500", "25 тис", "$10,000",
+     "FN 100 000", "10 к"],
+)  # fmt: skip
+def test_an_account_name_loses_its_size(name: str) -> None:
+    assert not re.search(r"\d{2,}", strip_sizes(name))
+
+
+def test_an_account_name_keeps_the_rest() -> None:
+    assert strip_sizes("FN Stellar Lite 2-Step") == "FN Stellar Lite 2-Step"
+    assert strip_sizes("FTMO100k Phase 1") == "FTMO Phase 1"
+
+
+def test_sizes_in_journal_texts_are_cut() -> None:
+    assert redact_money_and_sizes("торгував на 100K, рахунок 100 000.") == (
+        "торгував на [сума], рахунок [сума]."
+    )
+    assert redact_money_and_sizes("вхід 26480.5, M5, +2R") == "вхід 26480.5, M5, +2R"
