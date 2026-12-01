@@ -268,3 +268,73 @@ def test_excluding_a_trade_of_an_archived_account_recomputes_with_it(
     metrics = client.get(f"/api/digests/{created['id']}").json()["metrics"]
     assert metrics["excluded"]["account_net_pnl_pct"] == "1.0000"  # still both accounts
     assert metrics["excluded"]["items"][0]["account_name"] == "10K"
+
+
+# --- an account whose trades are all excluded (PM 2026-12-01) ----------------------------------
+
+
+def _exclude(client: TestClient, trade: Trade) -> None:
+    response = client.post(f"/api/trades/{trade.id}/exclude", json={"reason": "тест"})
+    assert response.status_code == 200, response.text
+
+
+def test_an_account_with_only_excluded_trades_is_left_out_of_the_strategy_percent(
+    client: TestClient,
+    session: Session,
+    pair: tuple[Account, Account],
+) -> None:
+    """The owner's week 09-15.11: +3.1037 %, +4.5252 % and an account with one excluded trade:
+    (3.1037 + 4.5252) / 2 = 3.8145; «середнє по рахунках» still counts the third account."""
+    small, big = pair
+    third = add_account(session, "Third", 13, reference_balance=D("10000.00"))
+    closed(session, small, TUESDAY, "310.37", "3.1")
+    closed(session, big, TUESDAY.replace(hour=11), "4525.20", "4.5")
+    _exclude(client, closed(session, third, TUESDAY.replace(hour=12), "-13.95", "-0.1"))
+
+    metrics = digest(client)["metrics"]
+
+    combined = metrics["combined"]["metrics"]
+    assert combined["net_pnl_pct"]["value"] == "3.8145"
+    assert combined["max_drawdown_pct"]["value"] == "0.0000"
+    assert metrics["charts"]["equity"]["combined"][-1]["cum_pct"] == "3.8145"
+    assert [b["account_id"] for b in metrics["by_account"]] == [small.id, big.id]
+    # (3.1037 + 4.5252 - 0.1395) / 3
+    assert metrics["account_pct"] == {"accounts": 3, "equal_weighted": "2.4965"}
+    assert metrics["excluded"]["account_net_pnl_pct"] == "2.4965"
+
+
+def test_a_period_with_only_excluded_trades_has_no_strategy_percent(
+    client: TestClient, session: Session, pair: tuple[Account, Account]
+) -> None:
+    _exclude(client, closed(session, pair[0], TUESDAY, "-100.00", "-1.0"))
+
+    metrics = digest(client)["metrics"]
+
+    assert metrics["combined"]["metrics"]["net_pnl_pct"]["value"] is None
+    assert metrics["account_pct"] == {"accounts": 1, "equal_weighted": "-1.0000"}
+
+
+def test_drawdown_leaves_out_an_account_with_only_excluded_trades(
+    client: TestClient, session: Session, pair: tuple[Account, Account]
+) -> None:
+    closed(session, pair[0], TUESDAY, "-100.00", "-1.0")
+    _exclude(client, closed(session, pair[1], TUESDAY.replace(hour=11), "-500.00", "-0.5"))
+
+    metrics = digest(client)["metrics"]["combined"]["metrics"]
+
+    assert metrics["max_drawdown_pct"]["value"] == "1.0000"  # 0.5 with the account as 0 %
+
+
+def test_the_norm_leaves_out_an_account_with_only_excluded_trades(
+    client: TestClient, session: Session, pair: tuple[Account, Account]
+) -> None:
+    small, big = pair
+    for day in (5, 12, 19, 26):
+        closed(session, small, datetime(2026, 10, day, 10, tzinfo=UTC), "100.00", "1.0")
+        _exclude(
+            client, closed(session, big, datetime(2026, 10, day, 11, tzinfo=UTC), "50.00", "0.1")
+        )
+    closed(session, small, TUESDAY, "200.00", "2.0")
+
+    norm = digest(client)["metrics"]["combined"]["metrics"]["net_pnl_pct"]
+    assert norm["norm_mean"] == "1.0000"  # 0.5 when the excluded account counted as 0 %

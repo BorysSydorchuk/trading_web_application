@@ -60,7 +60,7 @@ Norm and deviation
   [window_start, period_start).
 
 Charts
-- ``equity_curves(trades, period_start, account_sizes, excluded=())`` ->
+- ``equity_curves(trades, period_start, account_sizes)`` ->
   ``EquityCurves(combined, by_account)``; ``EquityPoint(time, cum_pnl, cum_pct)``.
   Every curve (combined and each account) begins with an origin point (Brussels 00:00 of
   period_start as a UTC instant, cum_pnl 0), then one point per trade in
@@ -796,32 +796,6 @@ def test_results_are_frozen() -> None:
         replace(week()[0]).id = 5  # type: ignore[misc]
 
 
-# --- shared percent base (PM 2026-11-20) -----------------------------------------------------
-
-
-def test_excluded_trades_widen_the_percent_base_only() -> None:
-    sizes = {1: D("10000"), 2: D("10000"), 3: D("10000")}
-    strategy = [trade(1, "1000"), trade(2, "457.57", account=2)]
-    excluded = [trade(3, "-13.95", account=3)]
-
-    m = compute_metrics(strategy, sizes, excluded)
-
-    assert (m.trades, m.net_pnl) == (2, D("1457.57"))  # strategy numbers unchanged
-    close(m.net_pnl_pct, "4.8586")  # 1457.57 / 30000 (was / 20000 = 7.2879)
-    close(compute_metrics(strategy, sizes).net_pnl_pct, "7.2879")
-
-
-def test_metric_series_counts_excluded_accounts_per_period() -> None:
-    sizes = {1: D("10000"), 2: D("10000")}
-    week1, week2 = utc(3, 2, 9), utc(3, 9, 9)
-    trades = [trade(1, "100", when=week1), trade(2, "100", when=week2)]
-    excluded = [trade(3, "-5", when=week1, account=2)]  # only in the first week
-
-    series = metric_series(trades, "weekly", sizes, "net_pnl_pct", excluded)
-
-    assert series == (D("0.5"), D("1"))  # 100 / 20000, then 100 / 10000
-
-
 # --- percent: the average of the accounts, never money over the summed sizes (2026-12-01) ----
 
 SMALL_AND_BIG = {1: D("10000"), 2: D("100000")}
@@ -862,12 +836,12 @@ def test_equity_curve_of_all_accounts_is_the_average_of_the_account_curves() -> 
     assert [p.cum_pct for p in c.by_account[2]] == [D(x) for x in ("0", "5", "6")]
 
 
-def test_equity_curve_counts_an_account_with_only_an_excluded_trade() -> None:
+def test_an_account_without_counted_trades_is_not_in_the_average() -> None:
     own = [t for t in _small_and_big() if t.account_id == 1]
-    other = [trade(9, "-100", account=2)]
-    c = equity_curves(own, START, SMALL_AND_BIG, other)
-    assert [p.cum_pct for p in c.combined] == [D(x) for x in ("0", "1.5", "-0.5")]
-    assert c.combined[-1].cum_pct == compute_metrics(own, SMALL_AND_BIG, other).net_pnl_pct
+    m = compute_metrics(own, SMALL_AND_BIG)
+    c = equity_curves(own, START, SMALL_AND_BIG)
+    assert [p.cum_pct for p in c.combined] == [D(x) for x in ("0", "3", "-1")]
+    assert c.combined[-1].cum_pct == m.net_pnl_pct == D("-1")
 
 
 def test_equity_curve_without_a_size_has_money_but_no_percent() -> None:

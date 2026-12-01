@@ -14,9 +14,9 @@ Conventions (DECISIONS 2026-11-12):
   R|; best / worst trade by R (no trade with R: by % of its own account); heatmap = sum of R.
 - R metrics only over trades with ``r_multiple``; ``r_n`` = trades used.
 - Percent = `app.domain.equal_weight` (owner rule 2026-12-01): per account of its own size;
-  several accounts: the equal-weighted average over the accounts with a trade in the period,
-  M8-01 excluded trades included (passed as ``excluded``); None when any of them has no
-  positive size.
+  several accounts: the equal-weighted average over the accounts with a counted trade in the
+  period (an M8-01 excluded trade = as if it did not happen, PM 2026-12-01); None when any of
+  them has no positive size.
 - Max drawdown = largest peak-to-trough fall of the running net P&L from 0 in
   (close_time, id) order; its percent is the same on the running combined percent.
 - Norm = mean and population SD of the per-period values; < 3 periods -> no norm.
@@ -347,19 +347,16 @@ def _worst(scored: Sequence[tuple[Decimal, DigestTrade]]) -> DigestTrade | None:
 
 
 def compute_metrics(
-    trades: Iterable[DigestTrade],
-    account_sizes: Mapping[int, Decimal],
-    excluded: Iterable[DigestTrade] = (),
+    trades: Iterable[DigestTrade], account_sizes: Mapping[int, Decimal]
 ) -> DigestMetrics:
-    """Strategy metrics of ``trades``; ``excluded`` (M8-01, same period) only widen the
-    percent basis to the accounts whose trades are all excluded."""
+    """Strategy metrics of ``trades`` (M8-01 excluded ones already left out)."""
     items = tuple(trades)
     with_r = [t for t in items if t.r_multiple is not None]
     win_rs = [t.r_multiple for t in with_r if t.r_multiple is not None and outcome(t) == "win"]
     loss_rs = [t.r_multiple for t in with_r if t.r_multiple is not None and outcome(t) == "loss"]
     total_r = _total_r(with_r)
     net_pnl = sum((t.net_pnl for t in items), ZERO)
-    base = ew.traded_basis(account_sizes, items, excluded)
+    base = ew.traded_basis(account_sizes, items)
     scored = _scored(items, account_sizes)
     return DigestMetrics(
         trades=len(items),
@@ -570,22 +567,15 @@ def metric_series(
     kind: PeriodKind,
     account_sizes: Mapping[int, Decimal],
     metric: str,
-    excluded: Iterable[DigestTrade] = (),
 ) -> tuple[Decimal, ...]:
-    """``metric`` per period of ``kind`` that has >= 1 trade, oldest first, None dropped.
-    ``excluded`` trades only widen each period's percent basis (they are no period)."""
+    """``metric`` per period of ``kind`` that has >= 1 trade, oldest first, None dropped."""
     _check_kind(kind)
     _check_metric(metric)
     by_period: dict[date, list[DigestTrade]] = {}
     for t in trades:
         by_period.setdefault(period_start(kind, brussels_date(t.close_time)), []).append(t)
-    excluded_by: dict[date, list[DigestTrade]] = {}
-    for t in excluded:
-        excluded_by.setdefault(period_start(kind, brussels_date(t.close_time)), []).append(t)
     values = (
-        _metric_value(
-            compute_metrics(by_period[start], account_sizes, excluded_by.get(start, ())), metric
-        )
+        _metric_value(compute_metrics(by_period[start], account_sizes), metric)
         for start in sorted(by_period)
     )
     return tuple(v for v in values if v is not None)
@@ -660,17 +650,16 @@ def equity_curves(
     trades: Iterable[DigestTrade],
     start: date,
     account_sizes: Mapping[int, Decimal],
-    excluded: Iterable[DigestTrade] = (),
 ) -> EquityCurves:
     """Per account: percent of its own size; combined: the average of the per-account running
-    percents, same basis as ``net_pnl_pct`` (``excluded`` only widen it)."""
+    percents, same basis as ``net_pnl_pct``."""
     ordered = _chronological(trades)
     origin = _origin(start)
     by_account = {}
     for a in sorted({t.account_id for t in ordered}):
         own = [t for t in ordered if t.account_id == a]
         by_account[a] = _curve(origin, own, ew.traded_basis(account_sizes, own))
-    combined = _curve(origin, ordered, ew.traded_basis(account_sizes, ordered, excluded))
+    combined = _curve(origin, ordered, ew.traded_basis(account_sizes, ordered))
     return EquityCurves(combined=combined, by_account=MappingProxyType(by_account))
 
 

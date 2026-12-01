@@ -10,8 +10,10 @@
 
 so a running curve (the average of the per-account cumulative percents) adds each trade's
 share ``pnl_t / size_of(t) * 100 / N``. ``N`` is the number of counted accounts: the selected
-one, or those with a closed trade in the period (M8-01 excluded trades included). Any counted
-account without a usable size -> no percent (None), never a partial average.
+one, or those with a trade among the given ones. Account results (Home, «середнє по рахунках»)
+pass every closed trade; digest strategy numbers pass only counted ones (an M8-01 excluded trade
+= as if it did not happen). Any counted account without a usable size -> no percent (None),
+never a partial average.
 
 Home, the Home charts and the digests all use this module, so they cannot diverge. The
 ``*_exact`` results are unrounded (the digest edge quantizes); the others are 4 dp.
@@ -80,9 +82,9 @@ def basis(sizes: Mapping[int, Decimal | None], counted: Collection[int]) -> Basi
     return Basis(chosen)
 
 
-def traded_basis(sizes: Mapping[int, Decimal], *groups: Iterable[PctTrade]) -> Basis | None:
-    """Basis of the accounts with a trade in any of ``groups``; None when there is none."""
-    traded = {t.account_id for group in groups for t in group}
+def traded_basis(sizes: Mapping[int, Decimal], trades: Iterable[PctTrade]) -> Basis | None:
+    """Basis of the accounts with a trade in ``trades``; None when there is none."""
+    traded = {t.account_id for t in trades}
     return basis({**sizes}, sorted(traded)) if traded else None
 
 

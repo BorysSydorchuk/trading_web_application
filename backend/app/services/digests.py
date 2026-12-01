@@ -249,20 +249,16 @@ def _currency(period: Sequence[dm.DigestTrade], accounts: Mapping[int, Account])
 
 @dataclass(frozen=True)
 class _Trades:
-    """Strategy and M8-01 excluded trades of the period and of the norm window."""
+    """Strategy trades of the period and of the norm window."""
 
     period: Sequence[dm.DigestTrade]
     window: Sequence[dm.DigestTrade]
-    excluded: Sequence[dm.DigestTrade]
-    window_excluded: Sequence[dm.DigestTrade]
 
     def of(self, account_id: int) -> _Trades:
         def mine(trades: Sequence[dm.DigestTrade]) -> list[dm.DigestTrade]:
             return [t for t in trades if t.account_id == account_id]
 
-        return _Trades(
-            mine(self.period), mine(self.window), mine(self.excluded), mine(self.window_excluded)
-        )
+        return _Trades(mine(self.period), mine(self.window))
 
 
 def _scope(trades: _Trades, first: date | None, start: date) -> Scope:
@@ -271,8 +267,6 @@ def _scope(trades: _Trades, first: date | None, start: date) -> Scope:
         period=trades.period,
         window=trades.window,
         norm_available=days >= dm.NORM_MIN_TRADING_DAYS,
-        excluded=trades.excluded,
-        window_excluded=trades.window_excluded,
     )
 
 
@@ -287,15 +281,14 @@ def _snapshot(db: Session, kind: dm.PeriodKind, start: date, end: date) -> Json:
     accounts = {a.id: a for a in db.scalars(select(Account))}
     loaded = _load_trades(db, dm.norm_window_start(kind, start), end, specs, breakeven_r)
     # M8-01: every strategy number (period, norm window, sections, charts) skips excluded
-    # trades; they are listed apart so the totals reconcile with the account.
-    # Excluded trades still widen the percent basis (app.domain.equal_weight).
+    # trades, their accounts in the percent average included (PM 2026-12-01: as if they did
+    # not happen); they are listed apart so the totals reconcile with the account, whose
+    # «середнє по рахунках» does count them.
     period = dm.trades_in_period(loaded.strategy, kind, start)
     excluded = dm.trades_in_period(loaded.excluded, kind, start)
     trades = _Trades(
         period=period,
         window=dm.norm_window_trades(loaded.strategy, kind, start),
-        excluded=excluded,
-        window_excluded=dm.norm_window_trades(loaded.excluded, kind, start),
     )
     currency = _currency([*period, *excluded], accounts)
     firsts = _first_close_by_account(db)
@@ -439,6 +432,42 @@ def recompute_all(db: Session, now: datetime) -> list[tuple[int, bool]]:
     result = [(digest.id, _recompute(db, digest, now)) for digest in digests]
     db.flush()
     return result
+
+
+def create_missing(db: Session, now: datetime) -> list[tuple[Digest, int]]:
+    """Digests (numbers only) of every closed period with counted trades and no digest, oldest
+    first, each with its trade count (PM 2026-12-01). A period the menu badge does not count
+    (older than ``UNVIEWED_SINCE``) is saved as viewed, so the badge stays as it was. A period in
+    two currencies cannot have a digest and is skipped with a log line. Flushes, never commits."""
+    today = dm.brussels_date(now)
+    done = {(kind, start) for kind, start in db.execute(select(Digest.kind, Digest.period_start))}
+    missing = [
+        item
+        for item in _virtual_items(db, _KINDS, today, done)
+        if _is_closed(item.period_end, today)
+    ]
+    created: list[tuple[Digest, int]] = []
+    for item in sorted(missing, key=lambda i: (i.period_start, i.kind)):
+        kind: dm.PeriodKind = "weekly" if item.kind == "weekly" else "monthly"
+        try:
+            metrics = _snapshot(db, kind, item.period_start, item.period_end)
+        except ApiError as exc:
+            if exc.code != "mixed_currency":
+                raise
+            logger.warning("Digest %s %s skipped: two currencies", kind, item.period_start)
+            continue
+        digest = Digest(
+            kind=kind,
+            period_start=item.period_start,
+            period_end=item.period_end,
+            metrics=metrics,
+            generated_at=now,
+            viewed_at=None if item.unviewed else now,
+        )
+        db.add(digest)
+        created.append((digest, item.trades))
+    db.flush()
+    return created
 
 
 def get(db: Session, digest_id: int) -> schemas.DigestOut:
