@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session
 
 from app.models import Account, Digest, Trade
 from app.services.digest_snapshot import PCT_BASIS, without_legacy_pct
+from app.services.digests import recompute_all
 from app.services.risk_base import recompute_account
 from tests.test_digests_api import (  # noqa: F401  (fixtures are used by name)
     MONTH,
@@ -197,3 +198,73 @@ def test_an_old_one_account_snapshot_keeps_its_percent(
 @pytest.mark.parametrize("metrics", [{}, {"combined": None}, {"by_account": "x", "excluded": 3}])
 def test_a_malformed_snapshot_is_not_an_error(metrics: dict[str, Any]) -> None:
     assert isinstance(without_legacy_pct(metrics), dict)
+
+
+# --- archiving never rewrites the past (PM 2026-12-01) -----------------------------------------
+
+
+def test_archiving_an_account_keeps_its_trades_in_past_digests(
+    client: TestClient,
+    session: Session,
+    two_trades: tuple[Trade, Trade],
+    pair: tuple[Account, Account],
+) -> None:
+    """10K -1 %, 100K +3 % in a past week; the 10K account is archived afterwards."""
+    created = digest(client)
+    monthly = digest(client, "monthly", MONTH)
+    small, big = pair
+    response = client.delete(f"/api/accounts/{small.id}")  # has trades: archived
+    assert response.status_code == 204, response.text
+    session.refresh(small)
+    assert small.status == "archived"
+
+    assert digest(client)["metrics"] == created["metrics"]  # «Оновити»
+    assert digest(client, "monthly", MONTH)["metrics"] == monthly["metrics"]
+    result = recompute_all(session, TODAY)  # recompute_digests
+    session.commit()
+    assert [changed for _, changed in result] == [False, False]
+
+    metrics = client.get(f"/api/digests/{created['id']}").json()["metrics"]
+    assert [b["account_id"] for b in metrics["by_account"]] == [small.id, big.id]
+    assert metrics["trade_ids"] == sorted(t.id for t in two_trades)
+    assert metrics["combined"]["metrics"]["net_pnl_pct"]["value"] == "1.0000"
+    # current views and selectors hide it
+    selector = client.get("/api/accounts").json()["items"]
+    assert [a["id"] for a in selector] == [big.id]
+    assert client.get("/api/home", params={"account_id": small.id}).status_code == 404
+
+
+def test_an_archived_account_stays_in_the_norm_history(
+    client: TestClient,
+    session: Session,
+    pair: tuple[Account, Account],
+    set_now: Callable[[datetime], None],
+) -> None:
+    small, _ = pair
+    for day in (5, 12, 19, 26):  # four October weeks of one account
+        closed(session, small, datetime(2026, 10, day, 10, tzinfo=UTC), "100.00", "1.0")
+    closed(session, small, TUESDAY, "200.00", "2.0")
+    before = digest(client)["metrics"]
+    small.status = "archived"
+    session.commit()
+
+    assert digest(client)["metrics"] == before
+    assert before["combined"]["metrics"]["total_r"]["norm_mean"] == "1.0000"
+
+
+def test_excluding_a_trade_of_an_archived_account_recomputes_with_it(
+    client: TestClient,
+    session: Session,
+    two_trades: tuple[Trade, Trade],
+    pair: tuple[Account, Account],
+) -> None:
+    created = digest(client)
+    pair[0].status = "archived"
+    session.commit()
+
+    response = client.post(f"/api/trades/{two_trades[0].id}/exclude", json={"reason": "тест"})
+    assert response.status_code == 200, response.text
+
+    metrics = client.get(f"/api/digests/{created['id']}").json()["metrics"]
+    assert metrics["excluded"]["account_net_pnl_pct"] == "1.0000"  # still both accounts
+    assert metrics["excluded"]["items"][0]["account_name"] == "10K"

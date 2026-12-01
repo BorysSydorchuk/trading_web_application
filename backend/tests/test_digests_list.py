@@ -1,7 +1,7 @@
 # ruff: noqa: F811
 """M6-06a (RED): digest list virtual rows and ``digests.reviewed_at`` (docs/api.md, Digests API).
 
-Virtual rows: past/started weeks and months with >= 1 closed trade (non-archived accounts,
+Virtual rows: past/started weeks and months with >= 1 closed trade (archived accounts too,
 Brussels close date) and no created digest. Created rows carry ``reviewed_at``.
 """
 
@@ -98,7 +98,7 @@ def test_no_trades_means_an_empty_list(client: TestClient, set_now: Callable[...
     assert items(client) == []
 
 
-def test_archived_accounts_and_open_trades_are_ignored(
+def test_open_trades_are_ignored_and_archived_accounts_count(
     client: TestClient, session: Session, set_now: Callable[..., None]
 ) -> None:
     old = add_account(session, "Old", 3, status="archived")
@@ -109,7 +109,10 @@ def test_archived_accounts_and_open_trades_are_ignored(
         open_time=datetime(2026, 10, 14, 9, tzinfo=UTC),
     )  # fmt: skip
 
-    assert items(client) == []
+    assert [(i["kind"], i["period_start"], i["trades"]) for i in items(client)] == [
+        ("weekly", "2026-10-26", 1),
+        ("monthly", "2026-10-01", 1),
+    ]
 
 
 def test_sunday_2330_brussels_belongs_to_that_week_and_month_boundary_uses_brussels(

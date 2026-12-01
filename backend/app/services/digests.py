@@ -1,7 +1,9 @@
 """Weekly / monthly digests (PRD 6.7; docs/api.md "Digests API", "Norm and deviation").
 
 Generating a digest reads, with a fixed number of queries whatever the data size: the
-non-archived accounts, the closed trades from the norm-window start to the period end (with
+accounts (archived ones too: archiving only hides an account from current views, PM
+2026-12-01; its trades stay in every digest), the closed trades from the norm-window start to
+the period end (with
 their rule violations), the first close per account, and the period's bias entries. The
 result is a JSON snapshot in ``digests.metrics`` (``app.services.digest_snapshot``).
 Periods and the suggestion clock are Brussels local time (DECISIONS 2026-10-31).
@@ -28,7 +30,7 @@ from app.domain.money_text import has_money
 from app.domain.sessions import DEFAULT_TZ
 from app.errors import ApiError, config_error
 from app.models import Account, BiasEntry, BiasNote, Digest, Trade
-from app.models.enums import AccountStatus, BiasKind, DigestKind, ExcursionStatus
+from app.models.enums import BiasKind, DigestKind, ExcursionStatus
 from app.schemas import digests as schemas
 from app.schemas.dashboard import money_str
 from app.services.ai.digest_payload import TradeTexts
@@ -75,10 +77,6 @@ def _period(kind: dm.PeriodKind, day: date) -> tuple[date, date]:
 
 
 # --- loading ---------------------------------------------------------------------------------
-
-
-def _not_archived() -> ColumnElement[bool]:
-    return Account.status != AccountStatus.ARCHIVED.value
 
 
 def _closed() -> ColumnElement[bool]:
@@ -174,12 +172,11 @@ def _load_trades(
     specs: Sequence[JournalField],
     breakeven_r: Decimal,
 ) -> _Loaded:
-    """Closed trades of non-archived accounts with a Brussels close date in [since, until]."""
+    """Closed trades of every account (archived too) with a Brussels close date in
+    [since, until]."""
     rows = db.scalars(
         select(Trade)
-        .join(Account, Account.id == Trade.account_id)
         .where(
-            _not_archived(),
             _closed(),
             Trade.close_time >= _local_midnight_utc(since),
             Trade.close_time < _local_midnight_utc(until + timedelta(days=1)),
@@ -201,8 +198,7 @@ def _load_trades(
 def _first_close_by_account(db: Session) -> dict[int, date]:
     rows = db.execute(
         select(Trade.account_id, func.min(Trade.close_time))
-        .join(Account, Account.id == Trade.account_id)
-        .where(_not_archived(), _closed())
+        .where(_closed())
         .group_by(Trade.account_id)
     )
     return {account_id: dm.brussels_date(first) for account_id, first in rows if first is not None}
@@ -288,7 +284,7 @@ def _snapshot(db: Session, kind: dm.PeriodKind, start: date, end: date) -> Json:
         specs = _journal_specs(db)
     except ConfigError as exc:
         raise config_error(exc) from exc
-    accounts = {a.id: a for a in db.scalars(select(Account).where(_not_archived()))}
+    accounts = {a.id: a for a in db.scalars(select(Account))}
     loaded = _load_trades(db, dm.norm_window_start(kind, start), end, specs, breakeven_r)
     # M8-01: every strategy number (period, norm window, sections, charts) skips excluded
     # trades; they are listed apart so the totals reconcile with the account.
@@ -598,8 +594,9 @@ def _created_items(
 
 
 def _closed_by_day(db: Session) -> list[tuple[date, str, int, Decimal]]:
-    """(Brussels close date, currency, counted closed trades, net P&L) of non-archived
-    accounts, one query. M8-01: like the created rows (strategy numbers), excluded trades are
+    """(Brussels close date, currency, counted closed trades, net P&L) of every
+    account (archived too), one query. M8-01: like the created rows (strategy numbers),
+    excluded trades are
     not counted; their currency still is (the digest cannot be created in two currencies)."""
     counted = Trade.excluded_from_stats.is_(False)
     day = cast(func.timezone(DEFAULT_TZ, Trade.close_time), Date).label("day")
@@ -611,7 +608,7 @@ def _closed_by_day(db: Session) -> list[tuple[date, str, int, Decimal]]:
             func.sum(Trade.net_pnl).filter(counted),
         )
         .join(Account, Account.id == Trade.account_id)
-        .where(_not_archived(), _closed())
+        .where(_closed())
         .group_by(day, Account.currency)
     )
     return [(d, currency, int(n), total or Decimal(0)) for d, currency, n, total in rows]
@@ -737,11 +734,7 @@ def _latest_unreviewed(
 
 def suggestion(db: Session, now: datetime) -> schemas.DigestSuggestion:
     """Latest due period of each kind (from the first closed trade on) when it has no review."""
-    first_close = db.scalar(
-        select(func.min(Trade.close_time))
-        .join(Account, Account.id == Trade.account_id)
-        .where(_not_archived(), _closed())
-    )
+    first_close = db.scalar(select(func.min(Trade.close_time)).where(_closed()))
     if first_close is None:
         return schemas.DigestSuggestion(weekly=None, monthly=None)
     has_review = or_(

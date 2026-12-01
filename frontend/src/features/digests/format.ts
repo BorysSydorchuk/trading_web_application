@@ -102,7 +102,7 @@ function trimR(value: string): string {
 
 /**
  * Journal: closed trades without R in the digest period (Brussels close dates) of the given accounts
- * (the digest's accounts, so archived accounts' trades are not listed and the count matches).
+ * (the digest's accounts, archived ones too, so the count matches).
  */
 export function missingRPath(digest: Pick<Digest, 'period_start' | 'period_end'>, accountIds: readonly number[]): string {
   const params = new URLSearchParams({ period: 'custom', from: digest.period_start, to: digest.period_end, missing_r: 'true' })

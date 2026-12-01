@@ -80,8 +80,9 @@ tier L reviewers because it has a migration (`c5a9d2e7b314`) and % math.
 
 Old snapshots hold size-weighted % and a money-based profit factor, best / worst trade and heatmap
 (all hidden until recomputed). `recompute_digests` makes no AI call; `--apply` rewrites `metrics`
-plus `generated_at`, the summary's stale mark and `updated_at` (tested), nothing else. It reads the
-current trades of non-archived accounts, so an account archived since drops out of old digests. Every saved AI summary with trades gets «Підсумок застарів» (the
+plus `generated_at`, the summary's stale mark and `updated_at` (tested), nothing else. Archived
+accounts keep their trades in every digest (PM 2026-12-01, tested): an old digest that lost them in an
+earlier refresh gets them back. Every saved AI summary with trades gets «Підсумок застарів» (the
 definitions changed); none is refreshed automatically. Until recomputed, the combined «P&L, %», «Макс. просідання, %»
 and their norms show «—» and the curve asks for «Оновити» (per-account % stay; every block's profit factor, best and worst trade are hidden). After the
 restart Borys runs once (dry run, then apply; apply takes a pg_dump first):

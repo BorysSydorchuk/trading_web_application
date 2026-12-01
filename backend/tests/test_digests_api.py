@@ -151,11 +151,10 @@ def fixture_week(session: Session) -> dict[str, Trade]:
     t4  B   -100  -1.0   Wed 10:00   GER40   -      -
     t5  A      0   0.0   Thu 10:00   XAUUSD  -      -         (breakeven)
     t6  A   +100  none   Fri 10:00   EURUSD  -      -         (no R)
-    Excluded: archived account trade, open trade, previous Sunday 23:30 Brussels (22:30 UTC),
+    Left out: open trade, previous Sunday 23:30 Brussels (22:30 UTC),
     next Monday 00:30 Brussels (Sun 23:30 UTC).
     """
     a, b = accounts(session)
-    old = add_account(session, "Old", 3, status="archived", reference_balance=D("5000.00"))
     t1 = closed(
         session, a, datetime(2026, 11, 9, 9, tzinfo=UTC), "200.00", "2.0",
         entry_model="ob", bias_alignment="aligned", bias_alignment_weekly="aligned",
@@ -178,7 +177,6 @@ def fixture_week(session: Session) -> dict[str, Trade]:
     )  # fmt: skip
     t5 = closed(session, a, datetime(2026, 11, 12, 10, tzinfo=UTC), "0.00", "0.0")
     t6 = closed(session, a, datetime(2026, 11, 13, 10, tzinfo=UTC), "100.00", None, symbol="EURUSD")
-    closed(session, old, datetime(2026, 11, 10, 10, tzinfo=UTC), "-5000.00", "-9.0")
     add_trade(
         session, a, status="open", close_time=None, net_pnl=None, gross_pnl=None,
         open_time=datetime(2026, 11, 13, 9, tzinfo=UTC),
@@ -390,7 +388,7 @@ def test_by_account_blocks_have_their_own_numbers_in_account_order(
     assert beta["profit_factor"]["value"] == "3.0000"
 
 
-def test_only_non_archived_accounts_closed_trades_by_brussels_close_date(
+def test_only_closed_trades_by_brussels_close_date(
     client: TestClient, fixture_week: dict[str, Trade], set_now: Callable[..., None]
 ) -> None:
     body = digest(client)
@@ -1198,17 +1196,18 @@ def test_nothing_is_suggested_for_periods_before_the_first_closed_trade(
     assert suggestion(client) == {"weekly": None, "monthly": None}
 
 
-def test_open_and_archived_trades_do_not_start_the_history(
+def test_an_open_trade_does_not_start_the_history_but_an_archived_accounts_one_does(
     client: TestClient, session: Session, set_now: Callable[..., None]
 ) -> None:
     a = add_account(session, "Alpha", 1, reference_balance=ROOT_SIZE)
     old = add_account(session, "Old", 2, status="archived")
     add_trade(session, a, status="open", close_time=None, net_pnl=None, gross_pnl=None,
               open_time=datetime(2026, 11, 2, 9, tzinfo=UTC))  # fmt: skip
-    closed(session, old, datetime(2026, 11, 2, 10, tzinfo=UTC), "10.00", "1.0")
     set_now(datetime(2026, 11, 6, 15, 0, tzinfo=UTC))
-
     assert weekly_of(client) is None
+
+    closed(session, old, datetime(2026, 11, 2, 10, tzinfo=UTC), "10.00", "1.0")
+    assert weekly_of(client) == "2026-11-02"
 
 
 def test_monthly_from_16_brussels_on_the_last_weekday_of_the_month(
