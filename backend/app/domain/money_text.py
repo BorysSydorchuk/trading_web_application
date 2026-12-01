@@ -46,7 +46,7 @@ _SIGN = r"[$€£]"
 # After «USD <number>»: a time, a percent, R, a count of trades or lots is not money.
 _NOT_MONEY = (
     r"(?!\s*(?:[:%]|[RР](?![^\W\d_])|угод|трейд|лот"
-    r"|порушен|втрат|виграш|збитк|стоп|пункт|піп|пип|pip))"
+    r"|порушен|збитков|виграшн|програшн|пункт|піп|пип|pip))"
 )
 _MONEY = re.compile(
     "|".join(

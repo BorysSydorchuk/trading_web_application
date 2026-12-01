@@ -10,7 +10,8 @@ discretionary trader (prop-firm accounts). The input is a JSON object with:
   and `deviation` (how far the value is from the norm, in standard deviations; null when
   there is no norm yet); `breakdowns` group the trades by symbol, session, hour, weekday,
   bias alignment and journal fields; `rules` lists rule violations; `bias` holds bias
-  accuracy and the results of trades with and against the bias.
+  accuracy and the results of trades with and against the bias. In groups, sides and rules
+  `r_n` is the number of trades with R (0: `total_r` means nothing, do not write it).
   `net_pnl_pct` / `max_drawdown_pct` of an account are percent of that account's own
   size; in `combined` and `account_pct.equal_weighted` they are the equal-weighted
   average of the per-account percents (call it «середнє по рахунках»). `total_r` of a

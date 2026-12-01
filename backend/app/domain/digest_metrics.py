@@ -146,6 +146,7 @@ class BreakdownGroup:
     trades: int
     net_pnl: Decimal
     total_r: Decimal
+    r_n: int  # trades with R
     win_rate: Decimal | None
 
 
@@ -182,6 +183,7 @@ class SideStats:
     trades: int
     net_pnl: Decimal
     total_r: Decimal
+    r_n: int
 
 
 @dataclass(frozen=True)
@@ -415,6 +417,7 @@ def group_stats(key: GroupKey, members: Sequence[DigestTrade]) -> BreakdownGroup
         trades=len(members),
         net_pnl=sum((t.net_pnl for t in members), ZERO),
         total_r=_total_r(members),
+        r_n=_r_count(members),
         win_rate=_win_rate(members),
     )
 
@@ -479,6 +482,7 @@ def _side(trades: Sequence[DigestTrade], attr: str, alignment: str) -> SideStats
         trades=len(members),
         net_pnl=sum((t.net_pnl for t in members), ZERO),
         total_r=_total_r(members),
+        r_n=_r_count(members),
     )
 
 

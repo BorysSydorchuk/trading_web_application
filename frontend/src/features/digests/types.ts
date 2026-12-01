@@ -28,7 +28,7 @@ export interface DigestListItem {
 export type Deviation = 'worse' | 'better' | null
 
 export interface MetricValue {
-  /** Counts are numbers; money 2 dp, the rest 4 dp strings; null when undefined. */
+  /** Counts are numbers, the rest 4 dp strings; null when undefined. */
   value: string | number | null
   norm_mean: string | null
   norm_sd: string | null
@@ -83,6 +83,8 @@ export interface BreakdownGroup {
   key: GroupKey
   trades: number
   total_r: string
+  /** Trades with R; absent in older digests. */
+  r_n?: number
   win_rate: string | null
 }
 
@@ -114,6 +116,7 @@ export interface RulesSection {
 export interface BiasSide {
   trades: number
   total_r: string
+  r_n?: number
 }
 
 export interface BiasScope {

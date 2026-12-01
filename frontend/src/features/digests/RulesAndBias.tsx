@@ -1,10 +1,10 @@
 import { Card } from '@/components/studio/Card'
 import { SectionHeader } from '@/components/studio/SectionHeader'
 import { formatPct } from '@/features/dashboard/format'
-import { formatR, pnlClass } from '@/features/trades/format'
 import { useViolationLabel } from '@/features/trades/violations'
 import { uk } from '@/i18n/uk'
 import { cn } from '@/lib/utils'
+import { RValue } from './RValue'
 import { BLOCK_TITLE, ROW, TABLE_CARD, THEAD } from './tableStyles'
 import { BIAS_SCOPES, type BiasScope, type BiasScopeName, type BiasSide, type RulesSection } from './types'
 
@@ -40,31 +40,20 @@ export function RulesTable({ rules }: { rules: RulesSection }) {
                   <td className={TD}>{ruleLabel(line.rule_key)}</td>
                   <td className={NUM}>{line.violations}</td>
                   <td className={NUM}>{line.trades}</td>
-                  <RCell total={line.total_r} n={line.r_n} trades={line.trades} />
+                  <td className={NUM}><RValue total={line.total_r} n={line.r_n} trades={line.trades} /></td>
                 </tr>
               ))}
               <tr className="border-t border-line bg-track/60 font-medium">
                 <th scope="row" className={`${TD} text-left font-medium`}>{r.total}</th>
                 <td className={NUM}>{EMPTY}</td>
                 <td className={NUM}>{rules.violated_trades}</td>
-                <RCell total={rules.violated_total_r} n={rules.violated_r_n} trades={rules.violated_trades} />
+                <td className={NUM}><RValue total={rules.violated_total_r} n={rules.violated_r_n} trades={rules.violated_trades} /></td>
               </tr>
             </tbody>
           </table>
         </div>
       )}
     </section>
-  )
-}
-
-/** Summed R; «—» without a trade with R or in an older digest; «(n/N)» when some trades have no R. */
-function RCell({ total, n, trades }: { total: string | undefined; n: number | undefined; trades: number }) {
-  if (total === undefined || !n) return <td className={NUM}>{EMPTY}</td>
-  return (
-    <td className={cn(NUM, pnlClass(total))}>
-      {formatR(total)}
-      {n < trades && <span className="ml-1 text-xs text-ink-muted">({uk.digests.blocks.rOf(n, trades)})</span>}
-    </td>
   )
 }
 
@@ -118,7 +107,7 @@ function SideRow({ label, side }: { label: string; side: BiasSide }) {
     <tr className={ROW}>
       <th scope="row" className={`${TD} pl-0 text-left font-normal`}>{label}</th>
       <td className={NUM}>{side.trades}</td>
-      <td className={cn(NUM, 'pr-0', pnlClass(side.total_r))}>{formatR(side.total_r)}</td>
+      <td className={cn(NUM, 'pr-0')}><RValue total={side.total_r} n={side.r_n} trades={side.trades} /></td>
     </tr>
   )
 }

@@ -3,10 +3,10 @@
  * columns = the second's, each cell «N угод · R · WR», an empty cell «—».
  */
 import { formatPct } from '@/features/dashboard/format'
-import { formatR, pnlClass } from '@/features/trades/format'
 import { uk } from '@/i18n/uk'
 import { cn } from '@/lib/utils'
 import { optionLabel, orderedValues, type FieldMap } from './breakdownLabels'
+import { RValue } from './RValue'
 import { BLOCK_TITLE, ROW, THEAD, TITLED_TABLE_CARD } from './tableStyles'
 import type { Breakdown, BreakdownGroup } from './types'
 
@@ -98,7 +98,7 @@ function MatrixCell({ group }: { group: BreakdownGroup | undefined }) {
     <span>
       {t.matrixTrades(group.trades)}
       {' · '}
-      <span className={pnlClass(group.total_r)}>{formatR(group.total_r)}</span>
+      <RValue total={group.total_r} n={group.r_n} trades={group.trades} />
       {' · '}
       {group.win_rate === null ? uk.common.empty : formatPct(group.win_rate)}
     </span>

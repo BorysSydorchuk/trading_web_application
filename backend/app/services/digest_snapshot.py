@@ -167,6 +167,7 @@ def _breakdown_json(b: dm.Breakdown) -> Json:
                 "trades": g.trades,
                 "net_pnl": _money(g.net_pnl),
                 "total_r": pct_str(g.total_r),
+                "r_n": g.r_n,
                 "win_rate": _ratio(g.win_rate),
             }
             for g in b.groups
@@ -210,6 +211,7 @@ def _side(side: dm.SideStats) -> Json:
         "trades": side.trades,
         "net_pnl": _money(side.net_pnl),
         "total_r": pct_str(side.total_r),
+        "r_n": side.r_n,
     }
 
 

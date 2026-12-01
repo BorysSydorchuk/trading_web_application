@@ -480,6 +480,7 @@ def test_symbol_breakdown_uses_canonical_symbols_with_formatted_numbers(
         "trades": 2,
         "net_pnl": "200.00",
         "total_r": "2.0000",
+        "r_n": 2,
         "win_rate": "50.0000",
     }
 
@@ -595,14 +596,44 @@ def test_bias_sections_daily_weekly_monthly(
 
     assert list(bias) == ["daily", "weekly", "monthly"]
     assert bias["daily"]["accuracy"] == {"value": "66.6667", "marked": 3, "total": 4}
-    assert bias["daily"]["aligned"] == {"trades": 2, "net_pnl": "500.00", "total_r": "5.0000"}
-    assert bias["daily"]["counter"] == {"trades": 1, "net_pnl": "-100.00", "total_r": "-1.0000"}
+    assert bias["daily"]["aligned"] == {
+        "trades": 2,
+        "net_pnl": "500.00",
+        "total_r": "5.0000",
+        "r_n": 2,
+    }
+    assert bias["daily"]["counter"] == {
+        "trades": 1,
+        "net_pnl": "-100.00",
+        "total_r": "-1.0000",
+        "r_n": 1,
+    }
     assert bias["weekly"]["accuracy"] == {"value": "100.0000", "marked": 1, "total": 1}
-    assert bias["weekly"]["aligned"] == {"trades": 2, "net_pnl": "100.00", "total_r": "1.0000"}
-    assert bias["weekly"]["counter"] == {"trades": 1, "net_pnl": "300.00", "total_r": "3.0000"}
+    assert bias["weekly"]["aligned"] == {
+        "trades": 2,
+        "net_pnl": "100.00",
+        "total_r": "1.0000",
+        "r_n": 2,
+    }
+    assert bias["weekly"]["counter"] == {
+        "trades": 1,
+        "net_pnl": "300.00",
+        "total_r": "3.0000",
+        "r_n": 1,
+    }
     assert bias["monthly"]["accuracy"] == {"value": "0.0000", "marked": 2, "total": 2}
-    assert bias["monthly"]["aligned"] == {"trades": 0, "net_pnl": "0.00", "total_r": "0.0000"}
-    assert bias["monthly"]["counter"] == {"trades": 2, "net_pnl": "100.00", "total_r": "1.0000"}
+    assert bias["monthly"]["aligned"] == {
+        "trades": 0,
+        "net_pnl": "0.00",
+        "total_r": "0.0000",
+        "r_n": 0,
+    }
+    assert bias["monthly"]["counter"] == {
+        "trades": 2,
+        "net_pnl": "100.00",
+        "total_r": "1.0000",
+        "r_n": 2,
+    }
 
 
 def test_bias_accuracy_is_null_without_entries(

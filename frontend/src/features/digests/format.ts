@@ -1,5 +1,5 @@
 /**
- * Digest display (docs/api.md "## M6", DECISIONS 2026-11-13): percents and R 2 dp, money 2 dp,
+ * Digest display (docs/api.md "## M6", DECISIONS 2026-11-13): percents and R 2 dp (no money),
  * U+2212 minus; norms as «норма 62.50 ± 12.50»; dates in Europe/Brussels. No float math on values.
  */
 import { formatMonth, formatPct, formatWeekRange } from '@/features/dashboard/format'

@@ -919,3 +919,15 @@ def test_best_and_worst_without_any_r_are_by_percent_of_the_own_account() -> Non
     assert m.worst_trade is not None
     assert (m.best_trade.id, m.worst_trade.id) == (1, 3)
     assert m.profit_factor is None
+
+
+def test_groups_and_bias_sides_say_how_many_trades_have_r() -> None:
+    trades = [
+        trade(1, "10", "1", session="london", bias_alignment="aligned"),
+        trade(2, "-10", None, session="london", bias_alignment="aligned"),
+        trade(3, "-10", None, session="ny", bias_alignment="counter"),
+    ]
+    groups = {g.key: (g.trades, g.total_r, g.r_n) for g in breakdown(trades, "session").groups}
+    assert groups == {"london": (2, D("1"), 1), "ny": (1, D("0"), 0)}
+    section = bias_section(trades, ())
+    assert (section.aligned.r_n, section.counter.r_n) == (1, 0)

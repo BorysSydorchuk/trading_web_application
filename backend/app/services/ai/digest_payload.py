@@ -40,10 +40,10 @@ METRICS: tuple[str, ...] = (
     "profit_factor",
 )
 _METRIC_KEYS = ("value", "norm_mean", "norm_sd", "deviation", "n")
-_GROUP_KEYS = ("key", "trades", "total_r", "win_rate")
+_GROUP_KEYS = ("key", "trades", "total_r", "r_n", "win_rate")
 _RULE_KEYS = ("rule_key", "violations", "trades", "total_r", "r_n")
 _RULES_KEYS = ("violated_trades", "violated_total_r", "violated_r_n")
-_SIDE_KEYS = ("trades", "total_r")
+_SIDE_KEYS = ("trades", "total_r", "r_n")
 _ACCOUNT_PCT_KEYS = ("accounts", "equal_weighted")
 
 

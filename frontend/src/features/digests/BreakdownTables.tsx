@@ -2,12 +2,13 @@ import { useMemo } from 'react'
 import { SectionHeader } from '@/components/studio/SectionHeader'
 import { formatPct } from '@/features/dashboard/format'
 import { useJournalFields } from '@/features/trades/api'
-import { formatR, pnlClass, sessionLabel, weekdayLabel } from '@/features/trades/format'
+import { sessionLabel, weekdayLabel } from '@/features/trades/format'
 import type { JournalField } from '@/features/trades/types'
 import { uk } from '@/i18n/uk'
 import { cn } from '@/lib/utils'
 import { BreakdownMatrix } from './BreakdownMatrix'
 import { inOptionOrder, optionLabel, type FieldMap } from './breakdownLabels'
+import { RValue } from './RValue'
 import { BLOCK_TITLE, ROW, THEAD, TITLED_TABLE_CARD } from './tableStyles'
 import { TimeBreakdownCard } from './TimeBreakdownCard'
 import type { Breakdown, GroupKey } from './types'
@@ -151,7 +152,7 @@ function BreakdownTable({ name, breakdown, fields }: BreakdownTableProps) {
             <tr key={String(group.key)} className={ROW}>
               <td className={cn(TD, group.key === null && 'text-ink-muted')}>{label(group.key)}</td>
               <td className={NUM}>{group.trades}</td>
-              <td className={cn(NUM, pnlClass(group.total_r))}>{formatR(group.total_r)}</td>
+              <td className={NUM}><RValue total={group.total_r} n={group.r_n} trades={group.trades} /></td>
               <td className={NUM}>{group.win_rate === null ? EMPTY : formatPct(group.win_rate)}</td>
             </tr>
           ))}

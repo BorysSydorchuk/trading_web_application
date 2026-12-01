@@ -1,8 +1,8 @@
 import { formatPct } from '@/features/dashboard/format'
-import { formatR } from '@/features/trades/format'
 import { uk } from '@/i18n/uk'
 import { decimalSign } from '@/lib/decimal'
 import { cn } from '@/lib/utils'
+import { RValue } from './RValue'
 import { BLOCK_TITLE } from './tableStyles'
 import type { Breakdown, GroupKey } from './types'
 
@@ -38,7 +38,7 @@ export function TimeBreakdownCard({ title, breakdown, label }: TimeBreakdownCard
         {breakdown.groups.map((group) => (
           <li key={String(group.key)} className={cn('flex flex-col gap-0.5 rounded-lg px-2.5 py-2 text-ink', pnlCellClass(group.total_r, maxAbs))}>
             <span className="text-xs font-semibold">{label(group.key)}</span>
-            <span className="num text-sm font-bold">{formatR(group.total_r)}</span>
+            <span className="num text-sm font-bold"><RValue total={group.total_r} n={group.r_n} trades={group.trades} /></span>
             <span className="num text-[11px]">{t.cellTrades(group.trades)}</span>
             <span className="num text-[11px]">{group.win_rate === null ? EMPTY : t.cellWinRate(formatPct(group.win_rate))}</span>
           </li>

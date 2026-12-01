@@ -35,6 +35,22 @@ describe('BreakdownTables (M8-04..08)', () => {
     expect(within(hours).getByText(t.cellTrades(3))).toBeInTheDocument()
   })
 
+  it('a group without R shows «—», never 0.00R; a partly covered one says so', async () => {
+    render({
+      session: {
+        kind: 'field',
+        groups: [{ ...group('london', 2, '1.0000', '50.0000'), r_n: 1 }, { ...group('ny', 1, '0.0000', '0.0000'), r_n: 0 }],
+        coverage: { filled: 3, total: 3 },
+      },
+      weekday: { kind: 'field', groups: [{ ...group(0, 1, '0.0000', '0.0000'), r_n: 0 }], coverage: { filled: 1, total: 1 } },
+    })
+    const table = await screen.findByRole('article', { name: uk.trades.columns.session })
+    expect(within(table).getByText('+1.00R')).toBeInTheDocument()
+    expect(within(table).getByText(`(${uk.digests.blocks.rOf(1, 2)})`)).toBeInTheDocument()
+    expect(screen.queryByText(/0\.00R/)).not.toBeInTheDocument()
+    expect(within(table).getByText(uk.common.empty)).toBeInTheDocument()
+  })
+
   it('renders a multi field with the «each value» note and coverage', async () => {
     render({
       poi_types: {
