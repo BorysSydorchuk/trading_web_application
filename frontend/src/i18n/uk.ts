@@ -1398,11 +1398,10 @@ export const uk = {
       hint: 'Лише закриті угоди з початковим SL і порахованим MFE; виключені угоди не входять.',
     },
     accountPct: {
-      /** «Усі рахунки» only (PM 2026-11-27): one of the two always matches «Головна». */
+      /** «Усі рахунки» only (owner 2026-12-01): the same number as «Головна». */
       title: 'P&L рахунків',
-      sizeWeighted: '% від суми рахунків',
       equalWeighted: 'середнє по рахунках',
-      hint: '«Середнє по рахунках» — як на «Головній»: кожен рахунок важить однаково.',
+      hint: 'Як на «Головній»: % кожного рахунку від його розміру, кожен рахунок важить однаково.',
     },
     excluded: {
       title: 'Виключені угоди',
@@ -1435,6 +1434,14 @@ export const uk = {
       },
       notReviewed: 'не переглянуто',
       reviewed: (date: string) => `переглянуто · ${date}`,
+      /** Dot of a closed period whose digest was not opened yet. */
+      unviewed: 'Новий дайджест, ще не відкрито',
+    },
+    /** Side menu badge: closed weeks and months not opened yet. */
+    unviewed: {
+      badge: (count: number) => `Невідкриті дайджести: ${count}`,
+      loadError: 'Не вдалося перевірити нові дайджести',
+      unavailable: '?',
     },
     period: {
       weekly: (range: string, year: string) => `Тиждень ${range} ${year}`,
@@ -1458,6 +1465,9 @@ export const uk = {
       generate: 'Підсумок від ШІ',
       refresh: 'Оновити підсумок',
       stale: (date: string) => `Підсумок застарів: дані змінено ${date}`,
+      money: 'Висновок містить суми в грошах',
+      moneyRefresh: 'Оновити',
+      moneyShow: 'Показати текст',
       generating: 'ШІ готує підсумок…',
       empty: 'Підсумку ще немає. Натисніть «Підсумок від ШІ»: ШІ коротко опише факти періоду за цифрами і описами угод.',
       notConfigured: 'ШІ не налаштовано (немає ANTHROPIC_API_KEY у .env). Дайджест доступний без підсумку.',
@@ -1541,6 +1551,8 @@ export const uk = {
       title: 'Графіки',
       equityCombined: 'Усі рахунки',
       equityOf: (name: string) => `Крива P&L: ${name}`,
+      equityOutdated: 'Натисніть «Оновити», щоб побачити криву у % від рахунку.',
+      equityNoSize: 'Немає розміру рахунку: криву у % не пораховано.',
       equitySummary: (title: string, end: string, trades: number) => `${title}. Підсумок ${end} після ${trades} угод.`,
       rSummary: (parts: string) => `Розподіл R: ${parts}.`,
       heatmapSummary: (best: string, worst: string) => `Години × дні. Найкраща клітинка: ${best}. Найгірша: ${worst}.`,

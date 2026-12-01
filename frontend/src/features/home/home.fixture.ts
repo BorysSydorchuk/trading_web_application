@@ -104,7 +104,6 @@ export function homeCharts(cum: readonly string[] = ['0.00', '120.00', '30.00', 
     from: '2026-11-01',
     to: '2026-11-19',
     currency: 'USD',
-    account_size: '10000.00',
     trades: cum.length - 1,
     equity: cum.map((v, i) => ({
       time: i === 0 ? '2026-10-31T23:00:00Z' : dayTime(i),

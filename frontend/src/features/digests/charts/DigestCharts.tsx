@@ -16,14 +16,13 @@ export function DigestCharts({ snapshot }: { snapshot: DigestSnapshot }) {
     <section aria-labelledby="digest-charts" className="flex flex-col gap-3">
       <SectionHeader id="digest-charts" title={c.title} />
       <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-        <EquityChart title={c.equityOf(c.equityCombined)} points={charts.equity.combined} currency={snapshot.currency} />
+        <EquityChart title={c.equityOf(c.equityCombined)} points={charts.equity.combined} />
         {perAccount.length > 1 &&
           perAccount.map((curve) => (
             <EquityChart
               key={curve.account_id}
               title={c.equityOf(names.get(curve.account_id) ?? String(curve.account_id))}
               points={curve.points}
-              currency={snapshot.currency}
             />
           ))}
       </div>

@@ -1,5 +1,6 @@
 import { Link } from 'react-router'
 import { Pill } from '@/components/studio/Pill'
+import { dotToneClass } from '@/components/studio/tones'
 import { formatPct } from '@/features/dashboard/format'
 import { formatR, formatSignedMoney, pnlClass } from '@/features/trades/format'
 import { uk } from '@/i18n/uk'
@@ -56,6 +57,11 @@ function DigestRow({ item }: { item: DigestListItem }) {
   return (
     <tr data-virtual={item.id === null ? 'true' : undefined} className={cn(ROW, 'hover:bg-page')}>
       <td className={TD}>
+        <span className="mr-2 inline-flex size-2 align-middle">
+          {item.unviewed && (
+            <span role="img" aria-label={l.unviewed} title={l.unviewed} className={cn('size-2 rounded-full', dotToneClass.accent)} />
+          )}
+        </span>
         <Link to={digestPagePath(item.kind, item.period_start)} className="rounded-sm font-semibold text-ink underline-offset-2 outline-none hover:underline focus-visible:ring-[3px] focus-visible:ring-ring">
           {formatPeriod(item.kind, item.period_start)}
         </Link>

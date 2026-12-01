@@ -49,7 +49,7 @@ function charts(from: string, to: string) {
     equity.push({ time, cum_pnl: cum, cum_pct: (Number(cum) / 100).toFixed(4) })
   })
   return {
-    from, to, currency: 'USD', account_size: '10000.00', trades: trades.length, equity,
+    from, to, currency: 'USD', trades: trades.length, equity,
     daily: [], rolling: [], rolling_window: 20,
   }
 }

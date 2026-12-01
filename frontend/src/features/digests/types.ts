@@ -22,6 +22,8 @@ export interface DigestListItem {
   reviewed: boolean
   /** UTC ISO or null. */
   reviewed_at: string | null
+  /** The period is closed and its digest was not opened yet (owner 2026-12-01). */
+  unviewed: boolean
 }
 
 export type Deviation = 'worse' | 'better' | null
@@ -126,6 +128,8 @@ export type BiasScopeName = (typeof BIAS_SCOPES)[number]
 export interface EquityPoint {
   time: string
   cum_pnl: string
+  /** Running % (one account: of its size; all: average of the accounts); absent in older digests. */
+  cum_pct?: string | null
 }
 
 export interface RBucket {
@@ -160,7 +164,7 @@ export interface DigestSnapshot {
   trade_ids: number[]
   /** M8-01; absent in snapshots generated before M8-01. */
   excluded?: ExcludedBlock
-  /** PM 2026-11-27: account P&L % two ways; absent in older snapshots (until «Оновити»). */
+  /** The accounts' P&L % (average of the accounts); absent in older snapshots (until «Оновити»). */
   account_pct?: AccountPctBlock
   /** M8-16; absent in snapshots generated before M8-16. */
   excursions?: ExcursionsBlock
@@ -177,11 +181,10 @@ export interface ExcursionsBlock {
   losers_reached_1r_share: string | null
 }
 
-/** The accounts' real P&L (excluded included) as % of the summed sizes and as the average of the
- *  per-account % (the «Головна» rule); null without a usable size. */
+/** The accounts' real P&L (excluded included) as the average of the per-account % (the «Головна»
+ *  rule); null without a usable size. */
 export interface AccountPctBlock {
   accounts: number
-  size_weighted: string | null
   equal_weighted: string | null
 }
 
@@ -190,7 +193,7 @@ export interface ExcludedBlock {
   trades: number
   net_pnl: string
   account_net_pnl: string
-  /** account_net_pnl as a percent of the account size (4 dp); null without a size; absent in older snapshots. */
+  /** account_net_pnl in % (average of the accounts, 4 dp); null without a size; absent in older snapshots. */
   account_net_pnl_pct?: string | null
   items: ExcludedTradeItem[]
 }
@@ -217,9 +220,13 @@ export interface Digest {
   ai_summary: string | null
   /** M8-01b: ISO UTC; the numbers changed after the summary was written (null = current). */
   ai_summary_stale_at?: string | null
+  /** The saved summary holds currency amounts: never shown as a normal one. */
+  ai_summary_has_money: boolean
   reviewed: boolean
   /** UTC ISO or null. */
   reviewed_at: string | null
+  /** UTC ISO of the first opening after the period closed, or null. */
+  viewed_at: string | null
   next_bias_note_id: number | null
   metrics: DigestSnapshot
 }

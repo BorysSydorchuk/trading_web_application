@@ -49,6 +49,24 @@ describe('DigestsPage list', () => {
     expect(within(reviewed).getByText('66.67%')).toBeInTheDocument()
   })
 
+  it('marks a closed period that was not opened with a lavender dot', async () => {
+    mockApi(
+      http.get('/api/digests', () =>
+        HttpResponse.json({
+          items: [
+            fixtureListItem({ id: 6, period_start: '2026-11-16', period_end: '2026-11-22', unviewed: true }),
+            fixtureListItem({ id: 5, unviewed: false }),
+          ],
+        }),
+      ),
+    )
+    render()
+    const table = await screen.findByRole('table', { name: uk.digests.kinds.weekly })
+    const [fresh, seen] = within(table).getAllByRole('row').slice(1) as [HTMLElement, HTMLElement]
+    expect(within(fresh).getByRole('img', { name: l.unviewed })).toHaveClass('bg-lavender-mid')
+    expect(within(seen).queryByRole('img', { name: l.unviewed })).not.toBeInTheDocument()
+  })
+
   it('switches to monthly digests', async () => {
     const kinds: (string | null)[] = []
     mockApi(

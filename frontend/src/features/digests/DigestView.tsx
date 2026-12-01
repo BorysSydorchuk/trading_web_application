@@ -6,7 +6,7 @@ import { uk } from '@/i18n/uk'
 import { formatDateTimeBrussels } from '@/lib/time'
 import { AccountPctLine } from './AccountPctLine'
 import { AiSummarySection } from './AiSummarySection'
-import { useRegenerateDigest } from './api'
+import { useRegenerateDigest, useReportViewed } from './api'
 import { BreakdownTables } from './BreakdownTables'
 import { DigestCharts } from './charts/DigestCharts'
 import { AccountTotalLine, ExcludedTrades } from './ExcludedTrades'
@@ -24,6 +24,7 @@ const p = uk.digests.page
 export function DigestView({ digest }: { digest: Digest }) {
   const snapshot = digest.metrics
   const [reviewDirty, setReviewDirty] = useState(false)
+  useReportViewed(digest)
   return (
     <div className="flex flex-col gap-6">
       <DigestHeader digest={digest} />

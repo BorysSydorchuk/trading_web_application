@@ -12,18 +12,29 @@ describe('digest SVG charts', () => {
   // The API curve starts with its own 0 point at the period start (docs/api.md "Charts data").
   it('draws the API curve as given (origin included) and counts trades without the origin', () => {
     const points = [
-      { time: '2026-11-08T23:00:00Z', cum_pnl: '0' },
-      { time: '2026-11-10T10:00:00Z', cum_pnl: '100.00' },
-      { time: '2026-11-10T12:00:00Z', cum_pnl: '-50.00' },
+      { time: '2026-11-08T23:00:00Z', cum_pnl: '0', cum_pct: '0.0000' },
+      { time: '2026-11-10T10:00:00Z', cum_pnl: '100.00', cum_pct: '1.0000' },
+      { time: '2026-11-10T12:00:00Z', cum_pnl: '-50.00', cum_pct: '-0.5000' },
     ]
-    render(<EquityChart title="Крива" points={points} currency="USD" />)
-    expect(screen.getByRole('img', { name: c.equitySummary('Крива', '−50.00 USD', 2) })).toBeInTheDocument()
+    render(<EquityChart title="Крива" points={points} />)
+    expect(screen.getByRole('img', { name: c.equitySummary('Крива', '−0.50%', 2) })).toBeInTheDocument()
     expect(screen.getByTestId('equity-line').getAttribute('points')?.split(' ')).toHaveLength(3)
-    expect(screen.getByText(c.equityEnd('−50.00 USD'))).toBeInTheDocument()
+    expect(screen.getByText(c.equityEnd('−0.50%'))).toBeInTheDocument()
   })
 
   it('shows the empty state for a curve that is only the origin', () => {
-    render(<EquityChart title="Крива" points={[{ time: '2026-11-08T23:00:00Z', cum_pnl: '0' }]} currency="USD" />)
+    render(<EquityChart title="Крива" points={[{ time: '2026-11-08T23:00:00Z', cum_pnl: '0', cum_pct: '0' }]} />)
+    expect(screen.queryByRole('img')).not.toBeInTheDocument()
+  })
+
+  it('never falls back to money: an older digest asks for «Оновити», no size says so', () => {
+    const at = '2026-11-10T10:00:00Z'
+    const { unmount } = render(<EquityChart title="Крива" points={[{ time: at, cum_pnl: '0' }, { time: at, cum_pnl: '9' }]} />)
+    expect(screen.getByText(c.equityOutdated)).toBeInTheDocument()
+    unmount()
+    const unsized = [{ time: at, cum_pnl: '0', cum_pct: null }, { time: at, cum_pnl: '9', cum_pct: null }]
+    render(<EquityChart title="Крива" points={unsized} />)
+    expect(screen.getByText(c.equityNoSize)).toBeInTheDocument()
     expect(screen.queryByRole('img')).not.toBeInTheDocument()
   })
 

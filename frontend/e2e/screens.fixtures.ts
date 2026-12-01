@@ -221,8 +221,8 @@ export const MONTHLY_DIGEST = {
   what_worked: 'Входи IFVG M5 у Лондоні за біасом, вихід у точці B.',
   what_to_fix: 'Два входи в NY поза дозволеною сесією; один перезахід після SL.',
   focus_next: 'Тільки Лондон для EURUSD, перезахід лише після нового фракталу.',
-  ai_summary: 'Жовтень у плюсі: +1241.20 USD (4.14%). Найкраще працює IFVG M5 від FVG H1 у Лондоні (WR 64%). Порушення сесії коштували -310 USD.',
-  ai_summary_stale_at: null, reviewed: true, reviewed_at: '2026-11-02T08:30:00Z', next_bias_note_id: 38,
+  ai_summary: 'Жовтень у плюсі: +4.14%, сума +11.3R. Найкраще працює IFVG M5 від FVG H1 у Лондоні (WR 64%). Порушення сесії: 2 угоди.',
+  ai_summary_stale_at: null, ai_summary_has_money: false, reviewed: true, reviewed_at: '2026-11-02T08:30:00Z', viewed_at: '2026-11-02T08:20:00Z', next_bias_note_id: 38,
   metrics: {
     currency: 'USD',
     combined: block({ trades: 22, wins: 12, pnl: '1241.20', pct: '4.1373', wr: '54.5455', r: '11.3000', dd: '410.00', violations: 3 }),
@@ -255,10 +255,10 @@ export const MONTHLY_DIGEST = {
     },
     charts: {
       equity: {
-        combined: cum.map((v, i) => ({ time: i === 0 ? '2026-09-30T22:00:00Z' : `2026-10-${String(1 + i * 2).padStart(2, '0')}T14:00:00Z`, cum_pnl: v })),
+        combined: cum.map((v, i) => ({ time: i === 0 ? '2026-09-30T22:00:00Z' : `2026-10-${String(1 + i * 2).padStart(2, '0')}T14:00:00Z`, cum_pnl: v, cum_pct: (Number(v) / 100).toFixed(4) })),
         by_account: [
-          { account_id: 1, points: cum.map((v, i) => ({ time: i === 0 ? '2026-09-30T22:00:00Z' : `2026-10-${String(1 + i * 2).padStart(2, '0')}T14:00:00Z`, cum_pnl: (Number(v) * 0.87).toFixed(2) })) },
-          { account_id: 2, points: cum.map((v, i) => ({ time: i === 0 ? '2026-09-30T22:00:00Z' : `2026-10-${String(1 + i * 2).padStart(2, '0')}T14:00:00Z`, cum_pnl: (Number(v) * 0.13).toFixed(2) })) },
+          { account_id: 1, points: cum.map((v, i) => ({ time: i === 0 ? '2026-09-30T22:00:00Z' : `2026-10-${String(1 + i * 2).padStart(2, '0')}T14:00:00Z`, cum_pnl: (Number(v) * 0.87).toFixed(2), cum_pct: (Number(v) * 0.0087).toFixed(4) })) },
+          { account_id: 2, points: cum.map((v, i) => ({ time: i === 0 ? '2026-09-30T22:00:00Z' : `2026-10-${String(1 + i * 2).padStart(2, '0')}T14:00:00Z`, cum_pnl: (Number(v) * 0.13).toFixed(2), cum_pct: (Number(v) * 0.0013).toFixed(4) })) },
         ],
       },
       r_distribution: [

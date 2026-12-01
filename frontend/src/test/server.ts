@@ -18,7 +18,6 @@ const DEFAULTS: RequestHandler[] = [
       from: url.searchParams.get('from'),
       to: url.searchParams.get('to'),
       currency: null,
-      account_size: null,
       trades: 0,
       equity: [],
       daily: [],

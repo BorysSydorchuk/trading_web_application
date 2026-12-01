@@ -1,4 +1,5 @@
 /** Digests API hooks (docs/api.md "Digests API"). */
+import { useEffect } from 'react'
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { ApiError, apiGet, apiRequest, isApiError } from '@/api/client'
@@ -18,6 +19,46 @@ export const digestKeys = {
   lists: ['digests', 'list'] as const,
   list: (kind: DigestKind) => ['digests', 'list', kind] as const,
   period: (kind: DigestKind, date: string) => ['digests', 'period', kind, date] as const,
+  unviewed: ['digests', 'unviewed'] as const,
+}
+
+const UNVIEWED_POLL_MS = 60_000
+
+/** Menu badge: closed weeks and months whose digest was not opened yet. */
+export function useUnviewedDigests() {
+  return useQuery({
+    queryKey: digestKeys.unviewed,
+    queryFn: ({ signal }) => apiGet<{ count: number }>('/digests/unviewed', { signal, timeoutMs: 5_000 }),
+    refetchInterval: UNVIEWED_POLL_MS,
+    retry: false,
+    meta: { silentError: true },
+  })
+}
+
+/**
+ * Reports that the digest page was opened (any account view). The server keeps the first opening of
+ * a closed period and ignores a running one, so an already viewed digest is not reported again.
+ */
+export function useReportViewed(digest: Digest) {
+  const queryClient = useQueryClient()
+  const { mutate } = useMutation({
+    mutationFn: (id: number) => apiRequest<Digest>(`/digests/${id}/viewed`, { method: 'POST' }),
+    meta: { silentError: true },
+    onSuccess: ({ kind, period_start, viewed_at }) => {
+      if (viewed_at === null) return undefined
+      // Only the date: a regenerate or AI answer that came in meanwhile is not overwritten.
+      queryClient.setQueryData<Digest>(digestKeys.period(kind, period_start), (old) => old && { ...old, viewed_at })
+      return Promise.all([
+        queryClient.invalidateQueries({ queryKey: digestKeys.unviewed }),
+        queryClient.invalidateQueries({ queryKey: digestKeys.lists }),
+      ])
+    },
+    onError: showErrorToast,
+  })
+  const pending = digest.viewed_at === null
+  useEffect(() => {
+    if (pending) mutate(digest.id)
+  }, [digest.id, pending, mutate])
 }
 
 export function useDigestList(kind: DigestKind) {

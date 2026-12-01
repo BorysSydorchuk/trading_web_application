@@ -42,8 +42,10 @@ export function fixtureDigest(overrides: Partial<Digest> = {}): Digest {
     what_to_fix: null,
     focus_next: null,
     ai_summary: null,
+    ai_summary_has_money: false,
     reviewed: false,
     reviewed_at: null,
+    viewed_at: '2026-11-16T08:00:00Z',
     next_bias_note_id: null,
     metrics: {
       currency: 'USD',
@@ -75,11 +77,11 @@ export function fixtureDigest(overrides: Partial<Digest> = {}): Digest {
       charts: {
         equity: {
           combined: [
-            { time: '2026-11-08T23:00:00Z', cum_pnl: '0' },
-            { time: '2026-11-10T13:30:00Z', cum_pnl: '250.00' },
-            { time: '2026-11-11T09:00:00Z', cum_pnl: '100.00' },
+            { time: '2026-11-08T23:00:00Z', cum_pnl: '0', cum_pct: '0.0000' },
+            { time: '2026-11-10T13:30:00Z', cum_pnl: '250.00', cum_pct: '2.5000' },
+            { time: '2026-11-11T09:00:00Z', cum_pnl: '100.00', cum_pct: '1.0000' },
           ],
-          by_account: [{ account_id: 1, points: [{ time: '2026-11-08T23:00:00Z', cum_pnl: '0' }, { time: '2026-11-10T13:30:00Z', cum_pnl: '250.00' }] }],
+          by_account: [{ account_id: 1, points: [{ time: '2026-11-08T23:00:00Z', cum_pnl: '0', cum_pct: '0.0000' }, { time: '2026-11-10T13:30:00Z', cum_pnl: '250.00', cum_pct: '2.5000' }] }],
         },
         r_distribution: [
           { lower: '-3.0000', upper: '-2.5000', count: 1 },
@@ -111,6 +113,7 @@ export function fixtureListItem(overrides: Partial<DigestListItem> = {}): Digest
     win_rate: '25.0000',
     reviewed: false,
     reviewed_at: null,
+    unviewed: false,
     ...overrides,
   }
 }
