@@ -19,6 +19,8 @@ from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 # backend/app/config.py -> parents[0]=app, [1]=backend, [2]=repo root
 REPO_ROOT: Path = Path(__file__).resolve().parents[2]
 ENV_FILE: Path = REPO_ROOT / ".env"
+# Set to "1" by tests/conftest.py: the settings never read the real .env (tests/test.env).
+NO_ENV_FILE_VAR = "TJ_NO_ENV_FILE"
 
 LogLevel = Literal["CRITICAL", "ERROR", "WARNING", "INFO", "DEBUG"]
 AnthropicEffort = Literal["low", "medium", "high"]
@@ -192,11 +194,22 @@ def parse_temperatures(value: object) -> tuple[float, ...]:
 
 @lru_cache(maxsize=1)
 def get_settings() -> Settings:
-    """Process-wide settings. Call `get_settings.cache_clear()` to reload."""
+    """Process-wide settings. Call `get_settings.cache_clear()` to reload. With
+    ``TJ_NO_ENV_FILE=1`` (tests) the real .env is never read: environment only."""
+    if os.environ.get(NO_ENV_FILE_VAR) == "1":
+        return Settings(_env_file=None)
     return Settings()
 
 
 MT5_PASSWORD_PREFIX = "MT5_PASSWORD_"  # noqa: S105 - key name, not a secret
+
+
+def env_file_allowed(path: Path) -> bool:
+    """False for the real repo .env while ``TJ_NO_ENV_FILE=1`` (tests): another file (a test's
+    temp .env) is always read."""
+    if os.environ.get(NO_ENV_FILE_VAR) != "1":
+        return True
+    return path.resolve() != (REPO_ROOT / ".env").resolve()
 
 
 def mt5_password_key(login: int) -> str:
@@ -215,7 +228,7 @@ def mt5_password_for(login: int, *, env_file: Path | None = None) -> SecretStr |
     value = os.environ.get(key)
     if value is None:
         path = ENV_FILE if env_file is None else env_file
-        if path.is_file():
+        if env_file_allowed(path) and path.is_file():
             file_values = {k.upper(): v for k, v in dotenv_values(path, encoding="utf-8").items()}
             value = file_values.get(key)
     if value is None or value.strip() == "":

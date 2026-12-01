@@ -804,3 +804,146 @@ def test_status_prints_resolved_mode_and_key(
     assert "Режим БД: docker (127.0.0.1:5433)" in out
     assert "DB_MODE у .env: docker" in out
     assert ":app@" not in out  # host/port only, never the URL
+
+
+# --------------------------------------------------------------------------- test-only role
+
+
+def test_test_env_matches_the_test_role_and_holds_no_secret() -> None:
+    """tests/test.env (owner/PM 2026-11-27) must point at the role `test-role` creates."""
+    from dotenv import dotenv_values
+    from sqlalchemy.engine import make_url
+
+    values = dotenv_values(REPO / "backend" / "tests" / "test.env", encoding="utf-8")
+    assert set(values) == {"TEST_DATABASE_URL"}  # nothing else: no API key, no MT5 password
+    url = make_url(values["TEST_DATABASE_URL"] or "")
+    assert (url.username, url.password) == (npg.TEST_ROLE, npg.TEST_ROLE_PASSWORD)
+    assert url.database == npg.LOCAL_TEST_DB
+    assert (url.database or "").endswith("_test")
+    assert (url.host, url.port) == (envm.HOST, npg.TEST_ENV_PORT)
+
+
+def test_test_role_is_a_command() -> None:
+    assert npg.build_parser().parse_args(["test-role"]).command == "test-role"
+
+
+class _FakeCursor:
+    def __init__(self, db: _FakeDb) -> None:
+        self.db = db
+        self.row: tuple[Any, ...] | None = None
+
+    def __enter__(self) -> _FakeCursor:
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        return None
+
+    def execute(self, query: Any, params: tuple[Any, ...] = ()) -> None:
+        text_ = str(query)
+        self.db.queries.append(text_)
+        if "listen_addresses" in text_:
+            self.row = (self.db.listen,)
+        elif "pg_roles" in text_:
+            self.row = (1,) if self.db.role else None
+        elif "pg_database" in text_:
+            self.row = (self.db.owner,) if self.db.owner else None
+
+    def fetchone(self) -> tuple[Any, ...] | None:
+        return self.row
+
+
+class _FakeDb:
+    def __init__(self, *, listen: str = "localhost", role: bool = False, owner: str | None = None):
+        self.listen, self.role, self.owner = listen, role, owner
+        self.queries: list[str] = []
+
+    def cursor(self) -> _FakeCursor:
+        return _FakeCursor(self)
+
+
+@pytest.fixture
+def role_env(tmp_path: Path) -> Path:
+    path = tmp_path / ".env"
+    path.write_text(_with_native(), encoding="utf-8")
+    return path
+
+
+def _run_test_role(
+    monkeypatch: pytest.MonkeyPatch, env_file: Path, db: _FakeDb
+) -> tuple[int, list[tuple[str, bool]], list[str]]:
+    roles: list[tuple[str, bool]] = []
+    created: list[str] = []
+
+    @contextmanager
+    def fake_connect(_conn: Any, *, autocommit: bool = False) -> Iterator[_FakeDb]:
+        yield db
+
+    monkeypatch.setattr(npg, "connect", fake_connect)
+    monkeypatch.setattr(
+        npg,
+        "set_role_password",
+        lambda _db, role, _pw, *, create=False: roles.append((role, create)),
+    )
+    monkeypatch.setattr(
+        npg,
+        "create_database",
+        lambda _db, name, _open, owner="journal": created.append(f"{name}:{owner}"),
+    )
+    return npg.cmd_test_role(env_file), roles, created
+
+
+def test_test_role_creates_the_role_and_its_database(
+    monkeypatch: pytest.MonkeyPatch, role_env: Path
+) -> None:
+    code, roles, created = _run_test_role(monkeypatch, role_env, _FakeDb())
+    assert code == 0
+    assert roles == [("tj_test", True)]
+    assert created == ["tj_local_test:tj_test"]
+
+
+def test_test_role_resets_an_existing_role_and_keeps_its_database(
+    monkeypatch: pytest.MonkeyPatch, role_env: Path
+) -> None:
+    code, roles, created = _run_test_role(
+        monkeypatch, role_env, _FakeDb(role=True, owner="tj_test")
+    )
+    assert (code, roles, created) == (0, [("tj_test", False)], [])
+
+
+def test_test_role_refuses_a_test_database_owned_by_another_role(
+    monkeypatch: pytest.MonkeyPatch, role_env: Path
+) -> None:
+    roles: list[str] = []
+    monkeypatch.setattr(npg, "set_role_password", lambda *_a, **_k: roles.append("role"))
+    db = _FakeDb(role=True, owner="journal")
+
+    @contextmanager
+    def fake_connect(_conn: Any, *, autocommit: bool = False) -> Iterator[_FakeDb]:
+        yield db
+
+    monkeypatch.setattr(npg, "connect", fake_connect)
+    with pytest.raises(npg.NativePgError):
+        npg.cmd_test_role(role_env)
+    assert roles == []  # refused before any role statement
+
+
+def test_test_role_refuses_a_server_listening_beyond_localhost(
+    monkeypatch: pytest.MonkeyPatch, role_env: Path
+) -> None:
+    with pytest.raises(npg.NativePgError):
+        _run_test_role(monkeypatch, role_env, _FakeDb(listen="*"))
+
+
+def test_env_file_option_is_refused_for_other_commands(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    called: list[str] = []
+
+    def fake_run(*_args: object) -> int:
+        called.append("run")
+        return 0
+
+    monkeypatch.setattr(npg, "run", fake_run)
+    assert npg.main(["--env-file", str(tmp_path / "x.env"), "switch"]) == 1
+    assert called == []
+    assert "--env-file" in capsys.readouterr().out

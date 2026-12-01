@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from collections.abc import Iterator
 from decimal import Decimal
 from pathlib import Path
@@ -248,7 +249,11 @@ def test_cached_accessor_reloads_when_the_file_changes(cfg: Path) -> None:
 
     assert "KeyFunding" in get_firms_config().firms
 
+    path = cfg / "firms.yaml"
+    before = path.stat().st_mtime_ns
     write(cfg, firm_with(max_loss_pct=9.0))
+    # Same size: two quick writes may share one mtime tick, so make the change visible.
+    os.utime(path, ns=(before + 1_000_000_000, before + 1_000_000_000))
     assert get_firms_config().firms["KeyFunding"].max_loss_pct == D("9.0")
 
 

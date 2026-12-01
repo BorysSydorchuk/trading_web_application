@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import os
 from pathlib import Path
 
 import pytest
@@ -300,3 +301,67 @@ def test_invalid_whisper_bool_rejected(clean_env: pytest.MonkeyPatch, tmp_path: 
     clean_env.setenv("WHISPER_VAD_FILTER", "maybe")
     with pytest.raises(ValidationError, match="whisper_vad_filter"):
         Settings(_env_file=_write_env(tmp_path / ".env", _DB_LINE))
+
+
+def test_tests_never_read_the_real_env_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Owner/PM 2026-11-27: with TJ_NO_ENV_FILE=1 (set by conftest) get_settings() ignores the
+    env file; without the flag it reads it. The real .env is never opened here."""
+    from app import config as cfg
+
+    env = _write_env(
+        tmp_path / ".env", "DATABASE_URL=postgresql+psycopg://a@h/x\nLOG_LEVEL=DEBUG\n"
+    )
+    monkeypatch.setitem(cfg.Settings.model_config, "env_file", env)
+    monkeypatch.delenv("LOG_LEVEL", raising=False)
+    try:
+        assert os.environ.get(cfg.NO_ENV_FILE_VAR) == "1"
+        cfg.get_settings.cache_clear()
+        assert cfg.get_settings().log_level != "DEBUG"  # flag on: the file is ignored
+        monkeypatch.delenv(cfg.NO_ENV_FILE_VAR)
+        cfg.get_settings.cache_clear()
+        assert cfg.get_settings().log_level == "DEBUG"  # flag off: the file is read
+    finally:
+        cfg.get_settings.cache_clear()
+
+
+def test_password_helpers_skip_only_the_real_env_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app import config as cfg
+
+    monkeypatch.delenv("MT5_PASSWORD_1", raising=False)
+    real = cfg.REPO_ROOT / ".env"
+    assert cfg.env_file_allowed(real) is False  # flag on (conftest)
+    temp = _write_env(tmp_path / ".env", "MT5_PASSWORD_1=from-temp\n")
+    assert cfg.env_file_allowed(temp) is True
+    secret = cfg.mt5_password_for(1, env_file=temp)
+    assert secret is not None
+    assert secret.get_secret_value() == "from-temp"
+
+
+def test_the_readers_of_the_real_env_file_respect_the_flag(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A fake repo root: the default file is the «real» .env there, so it is skipped with the
+    flag on and read with it off (MT5 passwords, trade_check)."""
+    from app import config as cfg
+    from app.tools import trade_check
+
+    env = _write_env(tmp_path / ".env", "MT5_PASSWORD_1=fake\nMT5_SOURCE=none\n")
+    monkeypatch.setattr(cfg, "REPO_ROOT", tmp_path)
+    monkeypatch.setattr(cfg, "ENV_FILE", env)
+    monkeypatch.setattr(trade_check, "ENV_FILE", env)
+    for key in ("MT5_PASSWORD_1", "MT5_SOURCE"):
+        monkeypatch.delenv(key, raising=False)
+
+    assert os.environ.get(cfg.NO_ENV_FILE_VAR) == "1"
+    assert cfg.mt5_password_for(1) is None
+    assert trade_check._env_value("MT5_SOURCE") is None
+
+    monkeypatch.delenv(cfg.NO_ENV_FILE_VAR)
+    secret = cfg.mt5_password_for(1)
+    assert secret is not None
+    assert secret.get_secret_value() == "fake"
+    assert trade_check._env_value("MT5_SOURCE") == "none"

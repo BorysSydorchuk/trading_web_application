@@ -1,4 +1,9 @@
-"""Shared fixtures. Tests run against TEST_DATABASE_URL, never the dev database."""
+"""Shared fixtures. Tests run against TEST_DATABASE_URL, never the dev database.
+
+Tests never read the real .env (owner/PM 2026-11-27): the settings come from
+tests/test.env (a local test-only role, no secrets) and the environment, so a fresh git
+worktree needs no copied .env.
+"""
 
 from __future__ import annotations
 
@@ -13,6 +18,7 @@ from pathlib import Path
 import pytest
 from alembic import command
 from alembic.config import Config
+from dotenv import dotenv_values
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import Engine, create_engine, text
@@ -20,7 +26,7 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
-from app.config import Settings, get_settings
+from app.config import NO_ENV_FILE_VAR, Settings, get_settings
 from tests.fs_guard import GUARD
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
@@ -30,9 +36,17 @@ sys.addaudithook(GUARD.hook)
 
 # Point the app at the test DB and throwaway log/data dirs *before* app.main is imported
 # anywhere (it builds the app and configures logging at import time).
+# Never the real .env (owner/PM 2026-11-27): tests/test.env and the environment only.
+os.environ[NO_ENV_FILE_VAR] = "1"
+for _key, _value in dotenv_values(Path(__file__).with_name("test.env"), encoding="utf-8").items():
+    if _value is not None:
+        os.environ.setdefault(_key, _value)
+# Settings require DATABASE_URL; it is set to the (worker) test URL below anyway.
+os.environ.setdefault("DATABASE_URL", os.environ.get("TEST_DATABASE_URL", ""))
+get_settings.cache_clear()
 _base_settings = get_settings()
 if not _base_settings.test_database_url:
-    pytest.exit("TEST_DATABASE_URL is not set (see .env.example).", returncode=2)
+    pytest.exit("TEST_DATABASE_URL is not set (see tests/test.env).", returncode=2)
 BASE_TEST_DATABASE_URL: str = _base_settings.test_database_url
 TEST_SUFFIX = "_test"
 # The dev DB (`trading_journal`) never ends in `_test`. No equality check against
@@ -192,6 +206,16 @@ def settings() -> Settings:
     return get_settings()
 
 
+def _setup_hint() -> str:
+    base = make_url(BASE_TEST_DATABASE_URL)
+    return (
+        f"Is PostgreSQL running, and do the role `{base.username}` and the database "
+        f"`{base.database}` exist? Create them once with "
+        "`python -m uv run --project backend python scripts/native_pg.py test-role` "
+        "(from a worktree add `--env-file <main checkout>/.env`)."
+    )
+
+
 @pytest.fixture(scope="session")
 def db_engine() -> Iterator[Engine]:
     """Engine on the test DB; aborts the run with a clear message if it is unreachable."""
@@ -203,7 +227,10 @@ def db_engine() -> Iterator[Engine]:
     except (SQLAlchemyError, ValueError) as exc:
         orig = getattr(exc, "orig", exc)
         name = make_url(TEST_DATABASE_URL).database
-        pytest.exit(f"Could not create the worker test database {name}: {orig}", returncode=3)
+        pytest.exit(
+            f"Could not create the worker test database {name}: {orig}\n{_setup_hint()}",
+            returncode=3,
+        )
     engine = app_db.make_engine(TEST_DATABASE_URL)
     try:
         with engine.connect() as conn:
@@ -213,9 +240,7 @@ def db_engine() -> Iterator[Engine]:
         safe_url = make_url(TEST_DATABASE_URL).render_as_string(hide_password=True)
         orig = getattr(exc, "orig", exc)
         pytest.exit(
-            f"Test database is unreachable ({safe_url}): {type(orig).__name__}. "
-            "Start Postgres with `make db-up` (or `docker compose up -d db`) and make sure "
-            "the `trading_journal_test` database exists.",
+            f"Test database is unreachable ({safe_url}): {type(orig).__name__}. " + _setup_hint(),
             returncode=3,
         )
     # Fresh schema per session, built by the real migrations (not metadata.create_all).
