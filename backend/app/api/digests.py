@@ -66,6 +66,13 @@ def get_suggestion(
     return service.suggestion(db, now)
 
 
+@router.get("/unviewed", response_model=schemas.UnviewedDigests)
+def get_unviewed(
+    db: Session = Depends(get_db), now: datetime = Depends(utc_now)
+) -> schemas.UnviewedDigests:
+    return service.unviewed_count(db, now)
+
+
 @router.get("/by-period", response_model=schemas.DigestOut)
 def get_by_period(
     kind: schemas.DigestKindIn, date: date, db: Session = Depends(get_db)
@@ -86,6 +93,14 @@ def patch_digest(
     now: datetime = Depends(utc_now),
 ) -> schemas.DigestOut:
     return service.update_review(db, digest_id, body, now)
+
+
+@router.post("/{digest_id}/viewed", response_model=schemas.DigestOut)
+def post_viewed(
+    digest_id: int, db: Session = Depends(get_db), now: datetime = Depends(utc_now)
+) -> schemas.DigestOut:
+    """The digest was opened (any account view); idempotent, closed periods only."""
+    return service.mark_viewed(db, digest_id, now)
 
 
 @router.post("/{digest_id}/ai-summary", response_model=schemas.DigestOut)

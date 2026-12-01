@@ -11,11 +11,12 @@ Conventions (DECISIONS 2026-11-12):
   breakeven; otherwise net_pnl > 0 win, < 0 loss, 0 breakeven. Win rate = wins / all trades
   x 100. Profit factor stays money-based (net_pnl sign).
 - R metrics only over trades with ``r_multiple``; ``r_n`` = trades used.
-- Percent base = `app.domain.period_base.period_base`: sum of the sizes of the accounts with
-  a trade in the period, M8-01 excluded trades included (passed as ``excluded``); None when
-  any of them has no positive size (PM 2026-11-20).
+- Percent = `app.domain.equal_weight` (owner rule 2026-12-01): per account of its own size;
+  several accounts: the equal-weighted average over the accounts with a trade in the period,
+  M8-01 excluded trades included (passed as ``excluded``); None when any of them has no
+  positive size.
 - Max drawdown = largest peak-to-trough fall of the running net P&L from 0 in
-  (close_time, id) order.
+  (close_time, id) order; its percent is the same on the running combined percent.
 - Norm = mean and population SD of the per-period values; < 3 periods -> no norm.
 - Norm availability: >= 20 weekdays (Mon-Fri) from the Brussels date of the first trade of
   the scope to the period start (DECISIONS 2026-11-13).
@@ -34,7 +35,7 @@ from types import MappingProxyType
 from typing import Literal, get_args
 from zoneinfo import ZoneInfo
 
-from app.domain.period_base import period_base
+from app.domain import equal_weight as ew
 from app.domain.sessions import DEFAULT_TZ, to_local
 
 ZERO = Decimal(0)
@@ -161,6 +162,8 @@ class RuleLine:
     violations: int
     trades: int
     pnl: Decimal
+    total_r: Decimal
+    r_n: int
 
 
 @dataclass(frozen=True)
@@ -168,6 +171,8 @@ class RuleSection:
     rules: tuple[RuleLine, ...]
     violated_trades: int
     violated_pnl: Decimal
+    violated_total_r: Decimal
+    violated_r_n: int
 
 
 @dataclass(frozen=True)
@@ -198,6 +203,7 @@ class NormResult:
 class EquityPoint:
     time: datetime
     cum_pnl: Decimal
+    cum_pct: Decimal | None  # equal-weighted running percent; None without a basis
 
 
 @dataclass(frozen=True)
@@ -294,18 +300,8 @@ def _total_r(trades: Iterable[DigestTrade]) -> Decimal:
     return sum((t.r_multiple for t in trades if t.r_multiple is not None), ZERO)
 
 
-def _percent_base(
-    trades: Sequence[DigestTrade],
-    sizes: Mapping[int, Decimal],
-    excluded: Iterable[DigestTrade] = (),
-) -> Decimal | None:
-    """The shared period base over the accounts of ``trades`` and ``excluded`` trades."""
-    traded = {t.account_id for t in trades} | {t.account_id for t in excluded}
-    return period_base(sizes, traded)
-
-
-def _pct(value: Decimal, base: Decimal | None) -> Decimal | None:
-    return None if base is None else value * HUNDRED / base
+def _r_count(trades: Iterable[DigestTrade]) -> int:
+    return sum(1 for t in trades if t.r_multiple is not None)
 
 
 def _max_drawdown(trades: Sequence[DigestTrade]) -> Decimal:
@@ -339,15 +335,14 @@ def compute_metrics(
     excluded: Iterable[DigestTrade] = (),
 ) -> DigestMetrics:
     """Strategy metrics of ``trades``; ``excluded`` (M8-01, same period) only widen the
-    percent base to the accounts whose trades are all excluded."""
+    percent basis to the accounts whose trades are all excluded."""
     items = tuple(trades)
     with_r = [t for t in items if t.r_multiple is not None]
     win_rs = [t.r_multiple for t in with_r if t.r_multiple is not None and outcome(t) == "win"]
     loss_rs = [t.r_multiple for t in with_r if t.r_multiple is not None and outcome(t) == "loss"]
     total_r = _total_r(with_r)
     net_pnl = sum((t.net_pnl for t in items), ZERO)
-    base = _percent_base(items, account_sizes, excluded)
-    max_dd = _max_drawdown(items)
+    base = ew.traded_basis(account_sizes, items, excluded)
     return DigestMetrics(
         trades=len(items),
         wins=_count(items, "win"),
@@ -355,7 +350,7 @@ def compute_metrics(
         breakeven=_count(items, "breakeven"),
         violations=sum(1 for t in items if t.violations),
         net_pnl=net_pnl,
-        net_pnl_pct=_pct(net_pnl, base),
+        net_pnl_pct=ew.total_exact(items, base),
         total_r=total_r,
         r_n=len(with_r),
         win_rate=_win_rate(items),
@@ -363,8 +358,8 @@ def compute_metrics(
         avg_loss_r=_mean(loss_rs),
         expectancy_r=total_r / len(with_r) if with_r else None,
         profit_factor=_profit_factor(items),
-        max_drawdown=max_dd,
-        max_drawdown_pct=_pct(max_dd, base),
+        max_drawdown=_max_drawdown(items),
+        max_drawdown_pct=ew.max_drawdown_exact(items, base),
         best_trade=_best(items),
         worst_trade=_worst(items),
     )
@@ -448,6 +443,8 @@ def rule_section(trades: Iterable[DigestTrade]) -> RuleSection:
                 violations=occurrences[key],
                 trades=len(having),
                 pnl=sum((t.net_pnl for t in having), ZERO),
+                total_r=_total_r(having),
+                r_n=_r_count(having),
             )
         )
     violated = [t for t in items if t.violations]
@@ -455,6 +452,8 @@ def rule_section(trades: Iterable[DigestTrade]) -> RuleSection:
         rules=tuple(lines),
         violated_trades=len(violated),
         violated_pnl=sum((t.net_pnl for t in violated), ZERO),
+        violated_total_r=_total_r(violated),
+        violated_r_n=_r_count(violated),
     )
 
 
@@ -554,7 +553,7 @@ def metric_series(
     excluded: Iterable[DigestTrade] = (),
 ) -> tuple[Decimal, ...]:
     """``metric`` per period of ``kind`` that has >= 1 trade, oldest first, None dropped.
-    ``excluded`` trades only widen each period's percent base (they are no period)."""
+    ``excluded`` trades only widen each period's percent basis (they are no period)."""
     _check_kind(kind)
     _check_metric(metric)
     by_period: dict[date, list[DigestTrade]] = {}
@@ -622,21 +621,37 @@ def _origin(start: date) -> datetime:
     return local_midnight.astimezone(UTC)
 
 
-def _curve(origin: datetime, trades: Sequence[DigestTrade]) -> tuple[EquityPoint, ...]:
-    points = [EquityPoint(time=origin, cum_pnl=ZERO)]
+def _curve(
+    origin: datetime, trades: Sequence[DigestTrade], base: ew.Basis | None
+) -> tuple[EquityPoint, ...]:
+    """``trades`` in chronological order; ``cum_pct`` on the given basis."""
+    pcts: list[Decimal | None] = (
+        [None] * (len(trades) + 1) if base is None else [*ew.cumulative_exact(trades, base)]
+    )
+    points = [EquityPoint(time=origin, cum_pnl=ZERO, cum_pct=pcts[0])]
     running = ZERO
-    for t in trades:
+    for t, pct in zip(trades, pcts[1:], strict=True):
         running += t.net_pnl
-        points.append(EquityPoint(time=t.close_time, cum_pnl=running))
+        points.append(EquityPoint(time=t.close_time, cum_pnl=running, cum_pct=pct))
     return tuple(points)
 
 
-def equity_curves(trades: Iterable[DigestTrade], start: date) -> EquityCurves:
+def equity_curves(
+    trades: Iterable[DigestTrade],
+    start: date,
+    account_sizes: Mapping[int, Decimal],
+    excluded: Iterable[DigestTrade] = (),
+) -> EquityCurves:
+    """Per account: percent of its own size; combined: the average of the per-account running
+    percents, same basis as ``net_pnl_pct`` (``excluded`` only widen it)."""
     ordered = _chronological(trades)
     origin = _origin(start)
-    accounts = sorted({t.account_id for t in ordered})
-    by_account = {a: _curve(origin, [t for t in ordered if t.account_id == a]) for a in accounts}
-    return EquityCurves(combined=_curve(origin, ordered), by_account=MappingProxyType(by_account))
+    by_account = {}
+    for a in sorted({t.account_id for t in ordered}):
+        own = [t for t in ordered if t.account_id == a]
+        by_account[a] = _curve(origin, own, ew.traded_basis(account_sizes, own))
+    combined = _curve(origin, ordered, ew.traded_basis(account_sizes, ordered, excluded))
+    return EquityCurves(combined=combined, by_account=MappingProxyType(by_account))
 
 
 MINUS_ONE_R = Decimal("-1")

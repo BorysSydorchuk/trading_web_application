@@ -7,6 +7,7 @@ from decimal import Decimal
 
 import pytest
 
+from app.domain import equal_weight as ew
 from app.domain import home
 from app.domain.home_charts import ChartTrade
 
@@ -14,6 +15,7 @@ D = Decimal
 T0 = datetime(2026, 11, 3, 9, 0, tzinfo=UTC)
 MONTH = date(2026, 11, 1)
 SIZE = D("10000")
+BASE = ew.Basis({1: SIZE})
 
 
 def trade(i: int, pnl: str, excluded: bool = False) -> ChartTrade:
@@ -24,7 +26,7 @@ def trade(i: int, pnl: str, excluded: bool = False) -> ChartTrade:
 
 
 def test_drawdown_starts_at_zero_at_brussels_month_midnight() -> None:
-    points = home.drawdown([], MONTH, SIZE)
+    points = home.drawdown([], MONTH, BASE)
 
     assert points == [home.DrawdownPoint(datetime(2026, 10, 31, 23, 0, tzinfo=UTC), D(0))]
 
@@ -33,7 +35,7 @@ def test_drawdown_is_running_minus_peak_over_size() -> None:
     # running: +200, -100, +300, -200 -> peak 200, 200, 300, 300
     trades = [trade(1, "200"), trade(2, "-300"), trade(3, "400"), trade(4, "-500")]
 
-    pcts = [p.pct for p in home.drawdown(trades, MONTH, SIZE)]
+    pcts = [p.pct for p in home.drawdown(trades, MONTH, BASE)]
 
     assert pcts == [D(0), D(0), D(-3), D(0), D(-5)]
 
@@ -41,7 +43,7 @@ def test_drawdown_is_running_minus_peak_over_size() -> None:
 def test_drawdown_peak_starts_at_zero_and_includes_excluded_trades() -> None:
     trades = [trade(2, "-50", excluded=True), trade(1, "-100")]  # sorted by close time
 
-    pcts = [p.pct for p in home.drawdown(trades, MONTH, SIZE)]
+    pcts = [p.pct for p in home.drawdown(trades, MONTH, BASE)]
 
     assert pcts == [D(0), D("-1"), D("-1.5")]
 
@@ -127,15 +129,31 @@ def test_closest_to_daily_stop_handles_zero_room() -> None:
 
 
 def test_open_totals_sum_and_oldest_price_time() -> None:
-    totals = home.open_totals([D("40"), D("-12.5")], [D("1"), D("0.5")], [T0, T0 - timedelta(1)])
+    totals = home.open_totals(
+        [D("40"), D("-12.5")], [(1, D("1")), (1, D("0.5"))], [T0, T0 - timedelta(1)]
+    )
 
     assert totals == home.OpenTotals(D("27.5"), D("1.5"), T0 - timedelta(1))
 
 
 def test_open_totals_are_none_when_a_part_is_unknown() -> None:
-    totals = home.open_totals([D("40"), None], [D("1"), None], [T0, None])
+    totals = home.open_totals([D("40"), None], [(1, D("1")), (2, None)], [T0, None])
 
     assert totals == home.OpenTotals(None, None, None)
+
+
+def test_open_risk_of_two_accounts_is_their_average() -> None:
+    risks: list[tuple[int, Decimal | None]] = [(1, D("1")), (1, D("1")), (2, D("0.5"))]
+    assert home.open_totals([D(0)] * 3, risks, [T0] * 3).risk_pct == D("1.25")  # (2 + 0.5) / 2
+
+
+def test_drawdown_of_two_accounts_is_on_the_average_curve() -> None:
+    trades = [
+        ChartTrade(1, 1, T0, D("300"), None, False),  # 10K: +3 %
+        ChartTrade(2, 2, T0 + timedelta(hours=1), D("-1000"), None, False),  # 100K: -1 %
+    ]
+    base = ew.Basis({1: D("10000"), 2: D("100000")})
+    assert [p.pct for p in home.drawdown(trades, MONTH, base)] == [D(0), D(0), D("-0.5")]
 
 
 def test_open_totals_without_positions_are_zero() -> None:

@@ -16,7 +16,6 @@ from typing import Any
 from app.domain import digest_metrics as dm
 from app.domain import equal_weight as ew
 from app.domain.digest_breakdowns import JournalSpec, journal_breakdowns
-from app.domain.period_base import period_base
 from app.schemas.dashboard import money_str, pct_str
 
 type Json = dict[str, Any]
@@ -45,6 +44,10 @@ METRIC_ORDER: tuple[str, ...] = (
     "max_drawdown",
     "max_drawdown_pct",
 )
+# Snapshots with this mark have equal-weighted percents (owner rule 2026-12-01); older ones
+# hold percents of the summed account sizes (see ``without_legacy_pct``).
+PCT_BASIS = "equal_weighted"
+PCT_METRICS: tuple[str, ...] = ("net_pnl_pct", "max_drawdown_pct")
 _NO_NORM = dm.NormResult(value=None, norm_mean=None, norm_sd=None, deviation=None)
 
 
@@ -53,7 +56,7 @@ class Scope:
     """One metric block: the period's trades, the norm window trades and availability.
 
     ``excluded`` / ``window_excluded``: the M8-01 excluded trades of the same accounts in the
-    period / norm window; they only widen the percent base (app.domain.period_base)."""
+    period / norm window; they only widen the percent basis (app.domain.equal_weight)."""
 
     period: Sequence[dm.DigestTrade]
     window: Sequence[dm.DigestTrade]
@@ -189,11 +192,15 @@ def _rules(trades: Sequence[dm.DigestTrade]) -> Json:
                 "violations": line.violations,
                 "trades": line.trades,
                 "pnl": _money(line.pnl),
+                "total_r": pct_str(line.total_r),
+                "r_n": line.r_n,
             }
             for line in section.rules
         ],
         "violated_trades": section.violated_trades,
         "violated_pnl": _money(section.violated_pnl),
+        "violated_total_r": pct_str(section.violated_total_r),
+        "violated_r_n": section.violated_r_n,
     }
 
 
@@ -217,11 +224,15 @@ def _bias(trades: Sequence[dm.DigestTrade], marks: Mapping[str, Sequence[bool | 
 
 
 def _points(points: Sequence[dm.EquityPoint]) -> list[Json]:
-    return [{"time": _utc(p.time), "cum_pnl": _money(p.cum_pnl)} for p in points]
+    return [
+        {"time": _utc(p.time), "cum_pnl": _money(p.cum_pnl), "cum_pct": _ratio(p.cum_pct)}
+        for p in points
+    ]
 
 
-def _charts(trades: Sequence[dm.DigestTrade], start: date) -> Json:
-    curves = dm.equity_curves(trades, start)
+def _charts(inp: SnapshotInput) -> Json:
+    trades = inp.combined.period
+    curves = dm.equity_curves(trades, inp.start, inp.sizes, inp.combined.excluded)
     return {
         "equity": {
             "combined": _points(curves.combined),
@@ -242,21 +253,27 @@ def _charts(trades: Sequence[dm.DigestTrade], start: date) -> Json:
     }
 
 
+def _account_trades(inp: SnapshotInput) -> list[dm.DigestTrade]:
+    """The accounts' real trades of the period: strategy and M8-01 excluded ones."""
+    return [*inp.combined.period, *(e.trade for e in inp.excluded)]
+
+
+def _account_net_pnl_pct(inp: SnapshotInput) -> str | None:
+    trades = _account_trades(inp)
+    return _ratio(ew.total_exact(trades, ew.traded_basis(inp.sizes, trades)))
+
+
 def _excluded(inp: SnapshotInput) -> Json:
     """«Виключені угоди»: strategy net P&L + excluded net P&L = the accounts' real P&L; its
-    percent uses the same base as the strategy percent and «Головна» (PM 2026-11-20)."""
+    percent is the equal-weighted one of «Головна»."""
     strategy = sum((t.net_pnl for t in inp.combined.period), Decimal(0))
     excluded = sum((e.trade.net_pnl for e in inp.excluded), Decimal(0))
-    traded = {t.account_id for t in inp.combined.period} | {
-        e.trade.account_id for e in inp.excluded
-    }
-    base = period_base(inp.sizes, traded)
     account_net_pnl = strategy + excluded
     return {
         "trades": len(inp.excluded),
         "net_pnl": _money(excluded),
         "account_net_pnl": _money(account_net_pnl),
-        "account_net_pnl_pct": None if base is None else pct_str(account_net_pnl * HUNDRED / base),
+        "account_net_pnl_pct": _account_net_pnl_pct(inp),
         "items": [
             {
                 "trade_id": e.trade.id,
@@ -273,20 +290,12 @@ def _excluded(inp: SnapshotInput) -> Json:
 
 
 def _account_pct(inp: SnapshotInput) -> Json:
-    """All accounts (PM 2026-11-27): the accounts' real P&L (excluded trades included) in two
-    percents: of the sum of the sizes (``period_base``, as the metric blocks) and the average
-    of the per-account percents (``equal_weight``, as Home). One line always matches Home;
-    with one account both are equal (the UI shows the line only for two or more)."""
-    pnl: dict[int, Decimal] = {}
-    for t in (*inp.combined.period, *(e.trade for e in inp.excluded)):
-        pnl[t.account_id] = pnl.get(t.account_id, Decimal(0)) + t.net_pnl
-    # Same base and total as `excluded.account_net_pnl_pct`: equal by design.
-    base = period_base(inp.sizes, pnl)
-    equal = ew.average(pnl, dict(inp.sizes))
+    """All accounts: the accounts' real P&L (excluded trades included) as the average of the
+    per-account percents («середнє по рахунках», as Home; owner rule 2026-12-01). The same
+    number as `excluded.account_net_pnl_pct`; the UI shows the line for two or more accounts."""
     return {
-        "accounts": len(pnl),
-        "size_weighted": None if base is None else pct_str(sum(pnl.values()) * HUNDRED / base),
-        "equal_weighted": None if equal is None else pct_str(equal),
+        "accounts": len({t.account_id for t in _account_trades(inp)}),
+        "equal_weighted": _account_net_pnl_pct(inp),
     }
 
 
@@ -322,15 +331,59 @@ def build_snapshot(inp: SnapshotInput) -> Json:
         for account_id in sorted(inp.by_account)
     ]
     return {
+        "pct_basis": PCT_BASIS,
         "currency": inp.currency,
         "combined": metric_block(inp.combined, inp),
         "by_account": by_account,
         "breakdowns": _breakdowns(trades, inp.journal_fields),
         "rules": _rules(trades),
         "bias": _bias(trades, inp.bias_marks),
-        "charts": _charts(trades, inp.start),
+        "charts": _charts(inp),
         "trade_ids": sorted(t.id for t in trades),
         "excluded": _excluded(inp),
         "account_pct": _account_pct(inp),
         "excursions": _excursions(trades),
     }
+
+
+# --- snapshots saved before the owner rule 2026-12-01 ----------------------------------------
+
+
+def _mapping(value: Any) -> Mapping[str, Any]:
+    return value if isinstance(value, Mapping) else {}
+
+
+def _rows(value: Any) -> list[Mapping[str, Any]]:
+    return [_mapping(row) for row in value] if isinstance(value, list) else []
+
+
+def _stored_accounts(metrics: Mapping[str, Any]) -> int:
+    """Accounts with a trade (excluded ones included) in a stored snapshot."""
+    excluded = _mapping(metrics.get("excluded"))
+    rows = [*_rows(metrics.get("by_account")), *_rows(excluded.get("items"))]
+    return len({row.get("account_id") for row in rows})
+
+
+def without_legacy_pct(metrics: Mapping[str, Any]) -> Json:
+    """A stored snapshot as it may be shown or sent to the AI: never a percent of the summed
+    account sizes. A snapshot without the ``PCT_BASIS`` mark loses the combined norm of the
+    percent metrics and (two or more accounts) the combined percents, until it is recomputed.
+    Per-account blocks were always of the account's own size."""
+    shown = dict(metrics)
+    if not shown or shown.get("pct_basis") == PCT_BASIS:
+        return shown
+    several = _stored_accounts(metrics) > 1
+    combined = _mapping(metrics.get("combined"))
+    values = dict(_mapping(combined.get("metrics")))
+    for name in PCT_METRICS:
+        if name in values:
+            value = None if several else _mapping(values[name]).get("value")
+            values[name] = {"value": value, "norm_mean": None, "norm_sd": None, "deviation": None}
+    if "combined" in shown:
+        shown["combined"] = {**combined, "metrics": values}
+    if several and "excluded" in shown:
+        shown["excluded"] = {**_mapping(shown["excluded"]), "account_net_pnl_pct": None}
+    if "account_pct" in shown:
+        kept = _mapping(shown["account_pct"]).items()
+        shown["account_pct"] = {k: v for k, v in kept if k != "size_weighted"}
+    return shown

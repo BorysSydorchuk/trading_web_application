@@ -594,7 +594,7 @@ def test_open_positions_in_two_currencies_have_no_pnl_total_instead_of_409(
     assert [p["pnl"] for p in data["open_positions"]] == ["10.00", "20.00"]
     assert data["open_totals"]["pnl"] is None
     assert data["open_totals"]["pnl_pct"] == "0.1500"  # (0.1 % + 0.2 %) / 2: the only total shown
-    assert data["open_totals"]["risk_pct"] == "2.0000"
+    assert data["open_totals"]["risk_pct"] == "1.0000"  # (1 % + 1 %) / 2, not their sum
 
 
 def synced(session: Session, account: Account, equity: str, at: datetime) -> None:

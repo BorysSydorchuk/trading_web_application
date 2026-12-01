@@ -20,7 +20,8 @@ Periods (Brussels calendar, kind is "weekly" | "monthly", anything else -> Value
 Metrics
 - ``compute_metrics(trades, account_sizes) -> DigestMetrics`` with fields: trades, wins, losses,
   breakeven, violations (distinct trades with any violation), net_pnl, net_pnl_pct (None when
-  there is no trade or a used account has no positive size), total_r, r_n (trades with R),
+  there is no trade or a used account has no positive size; several accounts: the average of
+  the per-account percents, owner rule 2026-12-01), total_r, r_n (trades with R),
   win_rate, avg_win_r, avg_loss_r, expectancy_r, profit_factor, max_drawdown (>= 0 money),
   max_drawdown_pct (None like net_pnl_pct), best_trade, worst_trade (DigestTrade | None).
   Ratios are Decimal | None, percents are x100, nothing is rounded (rounding is the API edge).
@@ -59,9 +60,10 @@ Norm and deviation
   [window_start, period_start).
 
 Charts
-- ``equity_curves(trades, period_start: date) -> EquityCurves(combined, by_account)``;
-  ``EquityPoint(time, cum_pnl)``. Every curve (combined and each account) begins with an origin
-  point (Brussels 00:00 of period_start as a UTC instant, cum_pnl 0), then one point per trade in
+- ``equity_curves(trades, period_start, account_sizes, excluded=())`` ->
+  ``EquityCurves(combined, by_account)``; ``EquityPoint(time, cum_pnl, cum_pct)``.
+  Every curve (combined and each account) begins with an origin point (Brussels 00:00 of
+  period_start as a UTC instant, cum_pnl 0), then one point per trade in
   (close_time, id) order. No trades -> combined == (origin,) and by_account == {}.
 - ``r_distribution(trades) -> tuple[RBucket(lower, upper, count), ...]``: R clamped to [-3, 3],
   bucket lower = floor(r / 0.5) * 0.5, contiguous from min to max bucket, zero buckets kept.
@@ -685,7 +687,7 @@ START = date(2026, 3, 2)
 
 
 def test_equity_combined_and_per_account_start_from_zero() -> None:
-    c = equity_curves(week(), START)
+    c = equity_curves(week(), START, SIZES)
     # origin (0) then, in (close, id) order, running: 200, 100, 400, 300, 300, 400, 200, 250
     assert [p.cum_pnl for p in c.combined] == [
         D(x) for x in ("0", "200", "100", "400", "300", "300", "400", "200", "250")
@@ -700,13 +702,13 @@ def test_equity_combined_and_per_account_start_from_zero() -> None:
 
 
 def test_equity_origin_follows_brussels_midnight_in_summer_time() -> None:
-    c = equity_curves([trade(1, "5", when=utc(4, 7, 9))], date(2026, 4, 6))
+    c = equity_curves([trade(1, "5", when=utc(4, 7, 9))], date(2026, 4, 6), SIZES)
     assert c.combined[0].time == utc(4, 5, 22)  # Mon 00:00 CEST (+2)
     assert c.combined[0].cum_pnl == D("0")
 
 
 def test_equity_by_account_is_read_only() -> None:
-    c = equity_curves(week(), START)
+    c = equity_curves(week(), START, SIZES)
     with pytest.raises(TypeError):
         c.by_account[3] = ()  # type: ignore[index]
 
@@ -719,12 +721,12 @@ def test_breakdowns_result_is_read_only() -> None:
 
 def test_equity_sorts_unordered_input_and_ties_by_id() -> None:
     same = utc(3, 2, 9)
-    c = equity_curves([trade(2, "-10", when=same), trade(1, "5", when=same)], START)
+    c = equity_curves([trade(2, "-10", when=same), trade(1, "5", when=same)], START, SIZES)
     assert [p.cum_pnl for p in c.combined] == [D("0"), D("5"), D("-5")]
 
 
 def test_equity_of_nothing_is_only_the_origin() -> None:
-    c = equity_curves([], START)
+    c = equity_curves([], START, SIZES)
     assert [(p.time, p.cum_pnl) for p in c.combined] == [(ORIGIN, D("0"))]
     assert c.by_account == {}
 
@@ -818,3 +820,70 @@ def test_metric_series_counts_excluded_accounts_per_period() -> None:
     series = metric_series(trades, "weekly", sizes, "net_pnl_pct", excluded)
 
     assert series == (D("0.5"), D("1"))  # 100 / 20000, then 100 / 10000
+
+
+# --- percent: the average of the accounts, never money over the summed sizes (2026-12-01) ----
+
+SMALL_AND_BIG = {1: D("10000"), 2: D("100000")}
+
+
+def _small_and_big() -> list[DigestTrade]:
+    """10K: +300 then -400 (+3 %, -4 %); 100K: +5000 then +1000 (+5 %, +1 %)."""
+    return [
+        trade(1, "300", "3", when=utc(3, 2, 9), account=1),
+        trade(2, "5000", "5", when=utc(3, 2, 10), account=2),
+        trade(3, "-400", "-4", when=utc(3, 3, 9), account=1),
+        trade(4, "1000", "1", when=utc(3, 3, 10), account=2),
+    ]
+
+
+def test_aggregate_percent_is_the_average_not_the_allocation_weighted_value() -> None:
+    m = compute_metrics(_small_and_big(), SMALL_AND_BIG)
+    small = compute_metrics([t for t in _small_and_big() if t.account_id == 1], SMALL_AND_BIG)
+    big = compute_metrics([t for t in _small_and_big() if t.account_id == 2], SMALL_AND_BIG)
+
+    assert (small.net_pnl_pct, big.net_pnl_pct) == (D("-1"), D("6"))
+    assert m.net_pnl_pct == D("2.5")  # (-1 + 6) / 2, not 5900 / 110000 = 5.3636 %
+    assert m.net_pnl == D("5900")  # money itself is unchanged
+    assert m.total_r == D("5")  # plain sum of per-trade R
+
+
+def test_aggregate_drawdown_is_on_the_average_curve() -> None:
+    # average curve: 0, 1.5, 4, 2, 2.5 -> 2 %; the money curve would give 400 / 110000
+    assert compute_metrics(_small_and_big(), SMALL_AND_BIG).max_drawdown_pct == D("2")
+    small = [t for t in _small_and_big() if t.account_id == 1]
+    assert compute_metrics(small, SMALL_AND_BIG).max_drawdown_pct == D("4")
+
+
+def test_equity_curve_of_all_accounts_is_the_average_of_the_account_curves() -> None:
+    c = equity_curves(_small_and_big(), START, SMALL_AND_BIG)
+    assert [p.cum_pct for p in c.combined] == [D(x) for x in ("0", "1.5", "4", "2", "2.5")]
+    assert [p.cum_pct for p in c.by_account[1]] == [D(x) for x in ("0", "3", "-1")]
+    assert [p.cum_pct for p in c.by_account[2]] == [D(x) for x in ("0", "5", "6")]
+
+
+def test_equity_curve_counts_an_account_with_only_an_excluded_trade() -> None:
+    own = [t for t in _small_and_big() if t.account_id == 1]
+    other = [trade(9, "-100", account=2)]
+    c = equity_curves(own, START, SMALL_AND_BIG, other)
+    assert [p.cum_pct for p in c.combined] == [D(x) for x in ("0", "1.5", "-0.5")]
+    assert c.combined[-1].cum_pct == compute_metrics(own, SMALL_AND_BIG, other).net_pnl_pct
+
+
+def test_equity_curve_without_a_size_has_money_but_no_percent() -> None:
+    c = equity_curves(_small_and_big(), START, {1: D("10000")})
+    assert [p.cum_pct for p in c.combined] == [None] * 5
+    assert c.combined[-1].cum_pnl == D("5900")
+    assert c.by_account[1][-1].cum_pct == D("-1")
+
+
+def test_rule_lines_carry_the_r_of_their_trades() -> None:
+    section = rule_section(
+        [
+            trade(1, "-100", "-1", violations=("max_risk_pct",)),
+            trade(2, "50", None, violations=("max_risk_pct",)),
+        ]
+    )
+    [line] = section.rules
+    assert (line.total_r, line.r_n) == (D("-1"), 1)
+    assert (section.violated_total_r, section.violated_r_n) == (D("-1"), 1)

@@ -50,3 +50,30 @@ def test_average_of_open_pnl() -> None:
 def test_total_r_is_a_plain_sum() -> None:
     assert ew.total_r([_t(1, 1, "1", "2.0"), _t(2, 2, "1", "-0.5"), _t(3, 1, "1")]) == D("1.5000")
     assert ew.total_r([_t(1, 1, "1")]) is None
+
+
+def test_total_is_the_last_point_of_the_curve_and_the_average() -> None:
+    trades = [_t(1, 1, "-100"), _t(2, 2, "3000", minutes=1)]
+    base = ew.traded_basis(SIZES, trades)
+    assert base is not None
+    assert ew.total_exact(trades, base) == ew.cumulative_exact(trades, base)[-1] == D("1")
+    assert ew.total_exact(trades, None) is None
+    assert ew.max_drawdown_exact(trades, None) is None
+
+
+def test_traded_basis_counts_every_group_and_is_none_without_trades() -> None:
+    base = ew.traded_basis(SIZES, [_t(1, 1, "100")], [_t(2, 2, "0")])
+    assert base is not None
+    assert set(base.sizes) == {1, 2}
+    assert ew.traded_basis(SIZES, []) is None
+    assert ew.traded_basis({1: D("10000")}, [_t(1, 1, "1"), _t(2, 2, "1")]) is None
+
+
+def test_drawdowns_start_from_zero() -> None:
+    assert ew.drawdowns([D("0"), D("-1"), D("2"), D("0.5")]) == [D("0"), D("-1"), D("0"), D("-1.5")]
+
+
+def test_open_risk_is_summed_per_account_then_averaged() -> None:
+    assert ew.average_pct([(1, D("1")), (1, D("0.5")), (2, D("0.5"))]) == D("1.0000")
+    assert ew.average_pct([(1, D("1")), (2, None)]) is None
+    assert ew.average_pct([]) is None

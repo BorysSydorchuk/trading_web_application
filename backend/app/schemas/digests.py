@@ -47,8 +47,11 @@ class DigestOut(BaseModel):
     focus_next: str | None
     ai_summary: str | None
     ai_summary_stale_at: UtcDatetime | None
+    # The stored summary holds currency amounts (owner 2026-12-01: % and R only).
+    ai_summary_has_money: bool
     reviewed: bool
     reviewed_at: UtcDatetime | None
+    viewed_at: UtcDatetime | None
     next_bias_note_id: int | None
     metrics: dict[str, Any]
 
@@ -68,6 +71,14 @@ class DigestListItem(BaseModel):
     win_rate: str | None
     reviewed: bool
     reviewed_at: UtcDatetime | None
+    # The period is closed and the owner has not opened its digest since.
+    unviewed: bool
+
+
+class UnviewedDigests(BaseModel):
+    """Closed periods (weekly + monthly) whose digest was not opened yet."""
+
+    count: int
 
 
 class DigestList(BaseModel):

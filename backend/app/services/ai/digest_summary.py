@@ -4,7 +4,8 @@ Same call rules as the trade extraction (app.services.ai.extraction.call_model: 
 model, fallback rule, deadline, one usage line per attempt), on ANTHROPIC_MODEL_SUMMARY with
 the ``digest_summary.md`` prompt. The answer is a list of observations; the output guard
 strips them, keeps at most ``MAX_OBSERVATIONS`` and caps the text at ``MAX_SUMMARY_CHARS``.
-An empty answer is an ``invalid_output`` (502 ai_error). Nothing is saved here.
+An empty answer is an ``invalid_output`` (502 ai_error). An answer with a currency amount is
+kept and logged (no retry, calls cost money): the API marks it. Nothing is saved here.
 """
 
 from __future__ import annotations
@@ -15,11 +16,12 @@ import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
-from decimal import Decimal
 from typing import Any
 
 from app.domain.extraction import InvalidAnswer
+from app.domain.money_text import has_money
 from app.services.ai.client import ModelClient
+from app.services.ai.digest_payload import TradeTexts, snapshot_payload, trade_payload
 from app.services.ai.extraction import (
     CallSpec,
     ExtractionSettings,
@@ -35,39 +37,12 @@ logger = logging.getLogger(__name__)
 PURPOSE = "digest_summary"
 MAX_OBSERVATIONS = 7
 MAX_SUMMARY_CHARS = 4000
-# One journal text in the input is cut to this many characters (keeps the call bounded).
-MAX_JOURNAL_TEXT_CHARS = 3000
-TRUNCATED_MARK = " […]"
-# Snapshot parts the model reads; charts (curve points) and trade_ids add only noise.
-SNAPSHOT_KEYS: tuple[str, ...] = (
-    "currency",
-    "combined",
-    "by_account",
-    "breakdowns",
-    "rules",
-    "bias",
-)
-JOURNAL_TEXT_FIELDS: tuple[str, ...] = ("mistakes", "lesson", "raw_text")
-
 SUMMARY_SCHEMA: dict[str, Any] = {
     "type": "object",
     "properties": {"observations": {"type": "array", "items": {"type": "string"}}},
     "required": ["observations"],
     "additionalProperties": False,
 }
-
-
-@dataclass(frozen=True)
-class TradeTexts:
-    """Journal texts of one period trade (None / blank texts are left out of the input)."""
-
-    id: int
-    symbol: str
-    net_pnl: Decimal | None
-    r_multiple: Decimal | None
-    mistakes: str | None
-    lesson: str | None
-    raw_text: str | None
 
 
 @dataclass(frozen=True)
@@ -85,40 +60,18 @@ class SummaryOutcome:
     usage: UsageSummary
 
 
-def _clip(text: str) -> str:
-    if len(text) <= MAX_JOURNAL_TEXT_CHARS:
-        return text
-    return text[:MAX_JOURNAL_TEXT_CHARS].rstrip() + TRUNCATED_MARK
-
-
-def _trade_json(trade: TradeTexts) -> dict[str, Any] | None:
-    texts = {
-        name: _clip(value.strip())
-        for name in JOURNAL_TEXT_FIELDS
-        if (value := getattr(trade, name)) and value.strip()
-    }
-    if not texts:
-        return None
-    return {
-        "id": trade.id,
-        "symbol": trade.symbol,
-        "net_pnl": None if trade.net_pnl is None else str(trade.net_pnl),
-        "r_multiple": None if trade.r_multiple is None else str(trade.r_multiple),
-        **texts,
-    }
-
-
 def build_user_text(inp: SummaryInput) -> str:
-    """The user message: period, the snapshot numbers and the trades' journal texts (JSON)."""
-    trades = [t for t in (_trade_json(trade) for trade in inp.trades) if t is not None]
+    """The user message (JSON): the period, the snapshot in % / R / counts and the trades'
+    journal texts. Never money (`app.services.ai.digest_payload`)."""
+    texts = [t for t in (trade_payload(trade) for trade in inp.trades) if t is not None]
     payload = {
         "period": {
             "kind": inp.kind,
             "start": inp.period_start.isoformat(),
             "end": inp.period_end.isoformat(),
         },
-        "snapshot": {key: inp.snapshot[key] for key in SNAPSHOT_KEYS if key in inp.snapshot},
-        "trades": trades,
+        "snapshot": snapshot_payload(inp.snapshot, inp.trades),
+        "trades": texts,
     }
     return json.dumps(payload, ensure_ascii=False, indent=1)
 
@@ -173,4 +126,10 @@ def summarise_digest(
         text.count("\n") + 1,
         call.reply.model,
     )
+    if has_money(text):
+        logger.warning(
+            "AI digest summary %s %s holds currency amounts: marked in the UI, not retried",
+            inp.kind,
+            inp.period_start,
+        )
     return SummaryOutcome(text=text, usage=usage_summary(call, clock))

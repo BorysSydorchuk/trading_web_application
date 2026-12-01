@@ -28,7 +28,7 @@ from tests.test_trades_api import add_account, add_trade
 
 VIRTUAL_KEYS = {
     "id", "kind", "period_start", "period_end", "generated_at", "trades", "net_pnl",
-    "net_pnl_pct", "total_r", "win_rate", "reviewed", "reviewed_at",
+    "net_pnl_pct", "total_r", "win_rate", "reviewed", "reviewed_at", "unviewed",
 }  # fmt: skip
 
 

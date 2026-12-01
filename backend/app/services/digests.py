@@ -24,19 +24,22 @@ from app.config_files import ConfigError, get_rules
 from app.config_files.journal_fields import RELATION_FIELDS, JournalField
 from app.domain import digest_metrics as dm
 from app.domain.digest_breakdowns import JournalSpec, ShowIfSpec
+from app.domain.money_text import has_money
 from app.domain.sessions import DEFAULT_TZ
 from app.errors import ApiError, config_error
 from app.models import Account, BiasEntry, BiasNote, Digest, Trade
 from app.models.enums import AccountStatus, BiasKind, DigestKind, ExcursionStatus
 from app.schemas import digests as schemas
 from app.schemas.dashboard import money_str
-from app.services.ai.digest_summary import SummaryInput, TradeTexts
+from app.services.ai.digest_payload import TradeTexts
+from app.services.ai.digest_summary import SummaryInput
 from app.services.digest_snapshot import (
     ExcludedTrade,
     Json,
     Scope,
     SnapshotInput,
     build_snapshot,
+    without_legacy_pct,
 )
 from app.services.journal_options import effective_journal_fields
 
@@ -284,7 +287,7 @@ def _snapshot(db: Session, kind: dm.PeriodKind, start: date, end: date) -> Json:
     loaded = _load_trades(db, dm.norm_window_start(kind, start), end, specs, breakeven_r)
     # M8-01: every strategy number (period, norm window, sections, charts) skips excluded
     # trades; they are listed apart so the totals reconcile with the account.
-    # Excluded trades still widen the percent base (app.domain.period_base, PM 2026-11-20).
+    # Excluded trades still widen the percent basis (app.domain.equal_weight).
     period = dm.trades_in_period(loaded.strategy, kind, start)
     excluded = dm.trades_in_period(loaded.excluded, kind, start)
     trades = _Trades(
@@ -343,10 +346,12 @@ def _out(db: Session, digest: Digest) -> schemas.DigestOut:
         focus_next=digest.focus_next,
         ai_summary=digest.ai_summary,
         ai_summary_stale_at=digest.ai_summary_stale_at,
+        ai_summary_has_money=has_money(digest.ai_summary),
         reviewed=_is_reviewed(digest.what_worked, digest.what_to_fix, digest.focus_next),
         reviewed_at=digest.reviewed_at,
+        viewed_at=digest.viewed_at,
         next_bias_note_id=_next_bias_note_id(db, digest),
-        metrics=digest.metrics,
+        metrics=without_legacy_pct(digest.metrics),
     )
 
 
@@ -494,8 +499,9 @@ def ai_summary_input(db: Session, digest_id: int) -> SummaryInput:
         db.execute(
             select(
                 Trade.id,
+                Trade.account_id,
                 Trade.symbol,
-                Trade.net_pnl,
+                Trade.pnl_pct,
                 Trade.r_multiple,
                 Trade.mistakes,
                 Trade.lesson,
@@ -530,7 +536,9 @@ def _summary_value(block: Mapping[str, Any], name: str, default: Any) -> Any:
     return entry.get("value", default) if isinstance(entry, Mapping) else default
 
 
-def _created_items(db: Session, kind: dm.PeriodKind | None) -> list[schemas.DigestListItem]:
+def _created_items(
+    db: Session, kind: dm.PeriodKind | None, today: date
+) -> list[schemas.DigestListItem]:
     """Created digests, newest period first; summary numbers from the snapshot (one query)."""
     query = select(
         Digest.id,
@@ -542,13 +550,28 @@ def _created_items(db: Session, kind: dm.PeriodKind | None) -> list[schemas.Dige
         Digest.what_to_fix,
         Digest.focus_next,
         Digest.reviewed_at,
-        Digest.metrics["combined"]["metrics"].label("summary"),
+        Digest.viewed_at,
+        # Only what the row and the legacy percent check need (not the whole snapshot).
+        Digest.metrics["pct_basis"].label("pct_basis"),
+        Digest.metrics["combined"].label("combined"),
+        Digest.metrics["by_account"].label("by_account"),
+        Digest.metrics["excluded"].label("excluded"),
     ).order_by(Digest.period_start.desc(), Digest.id.desc())
     if kind is not None:
         query = query.where(Digest.kind == kind)
     items = []
     for row in db.execute(query):
-        summary: Mapping[str, Any] = row.summary if isinstance(row.summary, Mapping) else {}
+        shown = without_legacy_pct(
+            {
+                "pct_basis": row.pct_basis,
+                "combined": row.combined,
+                "by_account": row.by_account,
+                "excluded": row.excluded,
+            }
+        )
+        combined = shown["combined"] if isinstance(shown["combined"], Mapping) else {}
+        stored = combined.get("metrics")
+        summary: Mapping[str, Any] = stored if isinstance(stored, Mapping) else {}
         items.append(
             schemas.DigestListItem(
                 id=row.id,
@@ -563,6 +586,7 @@ def _created_items(db: Session, kind: dm.PeriodKind | None) -> list[schemas.Dige
                 win_rate=_summary_value(summary, "win_rate", None),
                 reviewed=_is_reviewed(row.what_worked, row.what_to_fix, row.focus_next),
                 reviewed_at=row.reviewed_at,
+                unviewed=row.viewed_at is None and _is_closed(row.period_end, today),
             )
         )
     return items
@@ -605,6 +629,7 @@ def _virtual_items(
             win_rate=None,
             reviewed=False,
             reviewed_at=None,
+            unviewed=_is_closed(dm.period_end(kind, start), today),
         )
         for (kind, start), (count, net) in totals.items()
         if start <= today and (kind, start) not in created
@@ -613,10 +638,11 @@ def _virtual_items(
 
 def list_digests(db: Session, kind: dm.PeriodKind | None, now: datetime) -> schemas.DigestList:
     """Created digests merged with virtual rows; newest period first, created before virtual."""
-    created = _created_items(db, kind)
+    today = dm.brussels_date(now)
+    created = _created_items(db, kind, today)
     kinds = _KINDS if kind is None else (kind,)
     done = {(item.kind, item.period_start) for item in created}
-    virtual = _virtual_items(db, kinds, dm.brussels_date(now), done)
+    virtual = _virtual_items(db, kinds, today, done)
     virtual.sort(key=lambda item: (item.period_start, item.kind), reverse=True)
     # stable sort: created rows keep their order and stay ahead of virtual ones on a tie
     merged = sorted(
@@ -625,6 +651,34 @@ def list_digests(db: Session, kind: dm.PeriodKind | None, now: datetime) -> sche
         reverse=True,
     )
     return schemas.DigestList(items=merged)
+
+
+# --- viewed (menu badge) ---------------------------------------------------------------------
+
+
+def _is_closed(end: date, today: date) -> bool:
+    """The (inclusive) period end is over in Brussels."""
+    return end < today
+
+
+def mark_viewed(db: Session, digest_id: int, now: datetime) -> schemas.DigestOut:
+    """The owner opened the digest: the first opening after the period closed is kept.
+
+    A digest opened while its period is still running stays unviewed (its final numbers were
+    not seen yet). Idempotent; generate / recompute never touch ``viewed_at``.
+    """
+    digest = _get_or_404(db, digest_id)
+    if digest.viewed_at is None and _is_closed(digest.period_end, dm.brussels_date(now)):
+        digest.viewed_at = now
+        db.commit()
+    return _out(db, digest)
+
+
+def unviewed_count(db: Session, now: datetime) -> schemas.UnviewedDigests:
+    """Closed weeks and months not opened yet: saved digests without ``viewed_at`` and closed
+    periods with trades whose digest was never opened (it is created on opening)."""
+    items = list_digests(db, None, now).items
+    return schemas.UnviewedDigests(count=sum(1 for item in items if item.unviewed))
 
 
 # --- suggestion ------------------------------------------------------------------------------

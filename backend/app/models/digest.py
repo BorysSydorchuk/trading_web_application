@@ -37,3 +37,6 @@ class Digest(TimestampMixin, Base):
     ai_summary_stale_at: Mapped[datetime | None]
     # Last change of the review texts while one stays non-empty; kept on regenerate.
     reviewed_at: Mapped[datetime | None]
+    # First time the owner opened this digest after its period closed (any account view);
+    # a regenerate or an automatic recompute never resets it (owner 2026-12-01).
+    viewed_at: Mapped[datetime | None]
