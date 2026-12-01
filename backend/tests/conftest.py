@@ -206,6 +206,16 @@ def settings() -> Settings:
     return get_settings()
 
 
+def _setup_hint() -> str:
+    base = make_url(BASE_TEST_DATABASE_URL)
+    return (
+        f"Is PostgreSQL running, and do the role `{base.username}` and the database "
+        f"`{base.database}` exist? Create them once with "
+        "`python -m uv run --project backend python scripts/native_pg.py test-role` "
+        "(from a worktree add `--env-file <main checkout>/.env`)."
+    )
+
+
 @pytest.fixture(scope="session")
 def db_engine() -> Iterator[Engine]:
     """Engine on the test DB; aborts the run with a clear message if it is unreachable."""
@@ -217,7 +227,10 @@ def db_engine() -> Iterator[Engine]:
     except (SQLAlchemyError, ValueError) as exc:
         orig = getattr(exc, "orig", exc)
         name = make_url(TEST_DATABASE_URL).database
-        pytest.exit(f"Could not create the worker test database {name}: {orig}", returncode=3)
+        pytest.exit(
+            f"Could not create the worker test database {name}: {orig}\n{_setup_hint()}",
+            returncode=3,
+        )
     engine = app_db.make_engine(TEST_DATABASE_URL)
     try:
         with engine.connect() as conn:
@@ -227,9 +240,7 @@ def db_engine() -> Iterator[Engine]:
         safe_url = make_url(TEST_DATABASE_URL).render_as_string(hide_password=True)
         orig = getattr(exc, "orig", exc)
         pytest.exit(
-            f"Test database is unreachable ({safe_url}): {type(orig).__name__}. "
-            "Start Postgres with `make db-up` (or `docker compose up -d db`) and make sure "
-            "the `trading_journal_test` database exists.",
+            f"Test database is unreachable ({safe_url}): {type(orig).__name__}. " + _setup_hint(),
             returncode=3,
         )
     # Fresh schema per session, built by the real migrations (not metadata.create_all).

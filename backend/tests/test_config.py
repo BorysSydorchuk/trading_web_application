@@ -339,3 +339,29 @@ def test_password_helpers_skip_only_the_real_env_file(
     secret = cfg.mt5_password_for(1, env_file=temp)
     assert secret is not None
     assert secret.get_secret_value() == "from-temp"
+
+
+def test_the_readers_of_the_real_env_file_respect_the_flag(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A fake repo root: the default file is the «real» .env there, so it is skipped with the
+    flag on and read with it off (MT5 passwords, trade_check)."""
+    from app import config as cfg
+    from app.tools import trade_check
+
+    env = _write_env(tmp_path / ".env", "MT5_PASSWORD_1=fake\nMT5_SOURCE=none\n")
+    monkeypatch.setattr(cfg, "REPO_ROOT", tmp_path)
+    monkeypatch.setattr(cfg, "ENV_FILE", env)
+    monkeypatch.setattr(trade_check, "ENV_FILE", env)
+    for key in ("MT5_PASSWORD_1", "MT5_SOURCE"):
+        monkeypatch.delenv(key, raising=False)
+
+    assert os.environ.get(cfg.NO_ENV_FILE_VAR) == "1"
+    assert cfg.mt5_password_for(1) is None
+    assert trade_check._env_value("MT5_SOURCE") is None
+
+    monkeypatch.delenv(cfg.NO_ENV_FILE_VAR)
+    secret = cfg.mt5_password_for(1)
+    assert secret is not None
+    assert secret.get_secret_value() == "fake"
+    assert trade_check._env_value("MT5_SOURCE") == "none"
