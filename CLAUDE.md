@@ -16,6 +16,10 @@ Claude Code is the only active agent; Codex is paused since 2026-11-16.
 - No live AI (Claude API) or Whisper runs without Borys's explicit permission and a
   call budget; log every call. MT5 strictly read-only: no `order_send` / `order_check`.
 - Trading-hours load rule (owner/PM 2026-11-19): Borys trades weekdays 08:00-16:00 Brussels.
+  Gate timing (owner 2026-12-03): on weekdays 08:00-16:00 Brussels a «gate» request is queued
+  until 16:00 (wait, then start; say so); only «gate now» starts it at once. Check the Brussels
+  time before every full `make check`. Weekends and after 16:00: start at once. One full gate
+  at a time across all sessions (the test DB is shared until per-worktree DBs exist).
   Gate rule (owner 2026-11-24, this laptop): the full gate first checks free RAM:
   from 3 GB pytest -n 2 and vitest --maxWorkers=2; at 2-3 GB (PM 2026-12-01) pytest -n 1 and
   vitest --maxWorkers=1 at once; under 2 GB it re-checks for up to 10 min, then reports instead
