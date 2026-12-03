@@ -1,12 +1,13 @@
 """Home charts data (M8-14; docs/api.md "M8-14").
 
 Closed trades of non-archived accounts (one account or all). The range is Brussels dates
-``from``..``to`` inclusive. Equity and daily P&L: every trade of the range (account money,
-excluded trades included). Rolling win rate / average R: computed over all strategy trades,
-so the window reaches back before the range start, then shown for the range only.
+``from``..``to`` inclusive. Only trades of the statistics: an M8-01 excluded trade is as if it
+did not happen (PM 2026-12-03). Rolling win rate / average R: the window reaches back before the
+range start, then shown for the range only.
 Percent of account size (owner 2026-11-27, «Головна» %-only): equal-weighted, every counted
 account the same (`app.domain.equal_weight`): one account -> its percent; all -> the average of
-the percents of the accounts with a trade in the range (excluded trades included).
+the percents of the accounts with a trade in the range; a day bar -> of those with a trade that
+day.
 """
 
 from __future__ import annotations
@@ -93,7 +94,7 @@ def build(db: Session, start: date, end: date, account_id: int | None) -> schema
         raise config_error(exc) from None
     accounts = _accounts(db, account_id)
     lo, hi = _midnight_utc(start), _midnight_utc(end + timedelta(days=1))
-    every = _trades(db, [a.id for a in accounts], hi)
+    every = hc.counted(_trades(db, [a.id for a in accounts], hi))
     in_range = [t for t in every if t.close_time >= lo]
     active = {t.account_id for t in in_range}
     counted = [a for a in accounts if a.id in active or account_id is not None]
@@ -109,7 +110,7 @@ def build(db: Session, start: date, end: date, account_id: int | None) -> schema
     weighted = [account_id] if account_id is not None else sorted(active)
     base = ew.basis(sizes, weighted)
     cum = ew.cumulative(in_range, base)
-    per_day = ew.by_day(in_range, base)
+    per_day = ew.by_day(in_range, sizes)
     rolling = [p for p in hc.rolling(every, breakeven_r=breakeven_r) if p.time >= lo]
     return schemas.HomeCharts(
         from_=start,

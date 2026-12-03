@@ -22,7 +22,7 @@ def test_same_percent_on_two_sizes_is_that_percent() -> None:
     trades = [_t(1, 1, "200"), _t(2, 2, "2000", minutes=1)]
     base = ew.basis(SIZES, [1, 2])
     assert ew.cumulative(trades, base) == [D("0"), D("1.0000"), D("2.0000")]
-    assert list(ew.by_day(trades, base).values()) == [D("2.0000")]
+    assert list(ew.by_day(trades, SIZES).values()) == [D("2.0000")]
 
 
 def test_one_account_is_its_own_percent() -> None:
@@ -34,7 +34,7 @@ def test_missing_size_gives_no_percent() -> None:
     assert ew.basis({1: D("10000"), 2: D("0")}, [1, 2]) is None
     assert ew.basis({1: D("10000")}, [1, 3]) is None
     assert ew.cumulative([_t(1, 1, "5")], None) == [None, None]
-    assert ew.by_day([_t(1, 1, "5")], None) == {}
+    assert list(ew.by_day([_t(1, 1, "5")], {}).values()) == [None]
 
 
 def test_no_counted_account_is_zero() -> None:
@@ -77,3 +77,23 @@ def test_open_risk_is_summed_per_account_then_averaged() -> None:
     assert ew.average_pct([(1, D("1")), (1, D("0.5")), (2, D("0.5"))]) == D("1.0000")
     assert ew.average_pct([(1, D("1")), (2, None)]) is None
     assert ew.average_pct([]) is None
+
+
+def test_each_day_averages_only_the_accounts_that_traded_that_day() -> None:
+    """PM 2026-12-03: three accounts in the range, one trades on Thursday at -1.1 % -> the
+    Thursday bar is -1.1 %, not -1.1 / 3."""
+    sizes = {1: D("10000"), 2: D("100000"), 3: D("10000")}
+    day = timedelta(days=1)
+    trades = [
+        _t(1, 1, "300"),
+        _t(2, 2, "-2000", minutes=1),
+        _t(3, 3, "-110", minutes=int(2 * day.total_seconds() // 60)),
+    ]
+    by_day = ew.by_day(trades, sizes)
+    assert list(by_day.values()) == [D("0.5000"), D("-1.1000")]  # (3 - 2) / 2, then alone
+
+
+def test_a_day_with_a_sizeless_account_has_no_percent_other_days_keep_theirs() -> None:
+    sizes = {1: D("10000"), 2: D("0")}
+    trades = [_t(1, 1, "100"), _t(2, 2, "50", minutes=24 * 60)]
+    assert list(ew.by_day(trades, sizes).values()) == [D("1.0000"), None]

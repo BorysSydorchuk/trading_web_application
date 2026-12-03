@@ -10,10 +10,11 @@
 
 so a running curve (the average of the per-account cumulative percents) adds each trade's
 share ``pnl_t / size_of(t) * 100 / N``. ``N`` is the number of counted accounts: the selected
-one, or those with a trade among the given ones. Account results (Home, «середнє по рахунках»)
-pass every closed trade; digest strategy numbers pass only counted ones (an M8-01 excluded trade
-= as if it did not happen). Any counted account without a usable size -> no percent (None),
-never a partial average.
+one, or those with a trade among the given ones; a day bar averages the accounts that traded
+that day (``by_day``). Callers pass counted trades only (an M8-01 excluded trade = as if it did
+not happen: Home, digest strategy numbers, PM 2026-12-01 / 2026-12-03); only the digest
+«середнє по рахунках» passes every closed trade. Any counted account without a usable size
+-> no percent (None), never a partial average.
 
 Home, the Home charts and the digests all use this module, so they cannot diverge. The
 ``*_exact`` results are unrounded (the digest edge quantizes); the others are 4 dp.
@@ -143,15 +144,20 @@ def max_drawdown_exact(trades: Iterable[PctTrade], base: Basis | None) -> Decima
     return abs(min(drawdowns(cumulative_exact(trades, base))))
 
 
-def by_day(trades: Iterable[PctTrade], base: Basis | None) -> dict[date, Decimal]:
-    """Combined percent per Brussels close date; empty without a basis."""
-    if base is None:
-        return {}
-    days: dict[date, Decimal] = {}
+def by_day[T: PctTrade](
+    trades: Iterable[T], sizes: Mapping[int, Decimal]
+) -> dict[date, Decimal | None]:
+    """Combined percent per Brussels close date, each day its own average: over the accounts
+    with a trade that day (a 10K account alone on a day at -1.1 % gives -1.1 %, not -1.1 / N of
+    the range; PM 2026-12-03). None for a day with an account without a usable size."""
+    days: dict[date, list[T]] = {}
     for t in ordered(trades):
-        day = to_local(t.close_time).date()
-        days[day] = days.get(day, _ZERO) + base.share(t.account_id, t.net_pnl)
-    return {day: _q(value) for day, value in days.items()}
+        days.setdefault(to_local(t.close_time).date(), []).append(t)
+    out: dict[date, Decimal | None] = {}
+    for day, items in days.items():
+        total = total_exact(items, traded_basis(sizes, items))
+        out[day] = None if total is None else _q(total)
+    return out
 
 
 def average(

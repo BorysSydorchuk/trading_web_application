@@ -40,7 +40,7 @@ def test_drawdown_is_running_minus_peak_over_size() -> None:
     assert pcts == [D(0), D(0), D(-3), D(0), D(-5)]
 
 
-def test_drawdown_peak_starts_at_zero_and_includes_excluded_trades() -> None:
+def test_drawdown_peak_starts_at_zero_over_the_trades_passed() -> None:
     trades = [trade(2, "-50", excluded=True), trade(1, "-100")]  # sorted by close time
 
     pcts = [p.pct for p in home.drawdown(trades, MONTH, BASE)]

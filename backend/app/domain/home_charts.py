@@ -1,7 +1,7 @@
 """Home charts (M8-14; docs/api.md "M8-14"): pure, Decimal only.
 
-- Equity curve and P&L by day: every closed trade of the range, excluded ones included
-  (account money, M8-01), Brussels dates.
+- Equity curve and P&L by day: the trades the caller passes, Brussels dates; Home passes
+  ``counted`` ones only (an M8-01 excluded trade is as if it did not happen, PM 2026-12-03).
 - Rolling win rate / average R: strategy trades only (M8-01 exclusions out), the last
   ``window`` of them at each trade, with the digest's outcome rule (breakeven by |R|).
 """
@@ -66,6 +66,12 @@ def pct(value: Decimal, size: Decimal | None) -> Decimal | None:
 
 def _ordered(trades: Iterable[ChartTrade]) -> list[ChartTrade]:
     return sorted(trades, key=lambda t: (t.close_time, t.id))
+
+
+def counted(trades: Iterable[ChartTrade]) -> list[ChartTrade]:
+    """The trades of the statistics: an M8-01 excluded trade is as if it did not happen
+    (Home percents, PM 2026-12-03)."""
+    return [t for t in trades if not t.excluded]
 
 
 def equity(trades: Iterable[ChartTrade], start: date) -> list[EquityPoint]:
