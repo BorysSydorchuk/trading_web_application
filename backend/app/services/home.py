@@ -1,10 +1,10 @@
 """`GET /api/home` (M8-10b; docs/api.md "M8-10b - «Головна» rebuild").
 
 Accounts: one (``account_id``, any non-archived account, else 404) or every active account.
-Money side (today P&L, limits, drawdown, open P&L) includes M8-01 excluded trades; the win
-rate / average R KPIs use strategy trades only (M8-14 rolling rule, reused). Percents use
-`app.domain.equal_weight` (one account: of its size; all: the average over the accounts with
-a trade in the period, excluded ones included). Open positions are
+Limits and open P&L include M8-01 excluded trades (account money); the KPIs (today, drawdown,
+win rate, average R) use strategy trades only: an excluded trade is as if it did not happen
+(PM 2026-12-03). Percents use `app.domain.equal_weight` (one account: of its size; all: the
+average over the accounts with a counted trade in the period). Open positions are
 those of every active account whatever ``account_id`` is (live risk is never hidden), with
 live values from the worker's snapshot file (never fails the endpoint). The limit bars add
 the floating P&L (accounts.equity - balance) when the worker's balance sync is fresh; the
@@ -388,7 +388,7 @@ def _counted(
     accounts: Sequence[Account], trades: Sequence[hc.ChartTrade], one: bool
 ) -> tuple[list[int], ew.Basis | None]:
     """Counted account ids and their percent basis: the one account, or those with a trade
-    in ``trades`` (excluded ones included)."""
+    in ``trades`` (counted trades only, see ``hc.counted``)."""
     ids = [accounts[0].id] if one and accounts else sorted({t.account_id for t in trades})
     return ids, ew.basis({a.id: a.reference_balance for a in accounts}, ids)
 
@@ -396,7 +396,8 @@ def _counted(
 def _today(
     accounts: Sequence[Account], trades: Sequence[hc.ChartTrade], period: _Period, one: bool
 ) -> schemas.TodayKpi:
-    today = [t for t in trades if t.close_time >= period.midnight(period.today)]
+    midnight = period.midnight(period.today)
+    today = [t for t in hc.counted(trades) if t.close_time >= midnight]
     pnl = sum((t.net_pnl for t in today), Decimal(0))
     counted, base = _counted(accounts, today, one)
     cum = ew.cumulative(today, base)
@@ -444,7 +445,8 @@ def _drawdown(
     period: _Period,
     one: bool,
 ) -> schemas.DrawdownKpi:
-    month = [t for t in trades if t.close_time >= period.midnight(period.month)]
+    since = period.midnight(period.month)
+    month = [t for t in hc.counted(trades) if t.close_time >= since]
     ids, base = _counted(accounts, month, one)
     if not ids:  # no trade this month: a flat 0 % line when every account has a size
         sizes = {a.id: a.reference_balance for a in accounts}

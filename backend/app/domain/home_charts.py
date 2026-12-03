@@ -68,6 +68,12 @@ def _ordered(trades: Iterable[ChartTrade]) -> list[ChartTrade]:
     return sorted(trades, key=lambda t: (t.close_time, t.id))
 
 
+def counted(trades: Iterable[ChartTrade]) -> list[ChartTrade]:
+    """The trades of the statistics: an M8-01 excluded trade is as if it did not happen
+    (Home percents, PM 2026-12-03)."""
+    return [t for t in trades if not t.excluded]
+
+
 def equity(trades: Iterable[ChartTrade], start: date) -> list[EquityPoint]:
     """Running P&L from 0 at Brussels midnight of ``start`` through every trade."""
     points = [EquityPoint(time=dm._origin(start), cum_pnl=_ZERO)]

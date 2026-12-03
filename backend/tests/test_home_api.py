@@ -317,11 +317,11 @@ def test_today_kpi_runs_from_zero_at_brussels_midnight(
 
     today = home(client)["kpis"]["today"]
 
-    assert (today["pnl"], today["pct"], today["trades"]) == ("200.00", "2.0000", 2)
+    # the excluded -50 is as if it did not happen (PM 2026-12-03)
+    assert (today["pnl"], today["pct"], today["trades"]) == ("250.00", "2.5000", 1)
     assert today["series"] == [
         {"time": MIDNIGHT, "cum_pnl": "0.00", "cum_pct": "0.0000"},
         {"time": "2026-11-12T09:00:00Z", "cum_pnl": "250.00", "cum_pct": "2.5000"},
-        {"time": "2026-11-12T10:00:00Z", "cum_pnl": "200.00", "cum_pct": "2.0000"},
     ]
 
 
@@ -359,17 +359,18 @@ def test_drawdown_from_the_running_peak_this_month(
 ) -> None:
     closed(session, alpha, OCT_20, "-999.00")  # last month
     closed(session, alpha, NOV_3, "200.00")
-    closed(session, alpha, MON, "-500.00", **EXCLUDED)  # real money
-    closed(session, alpha, TODAY, "100.00")
+    closed(session, alpha, MON, "-300.00")
+    closed(session, alpha, TODAY, "-500.00", **EXCLUDED)  # as if it did not happen
+    closed(session, alpha, TODAY + timedelta(hours=1), "100.00")
 
     drawdown = home(client)["kpis"]["drawdown"]
 
-    assert (drawdown["pct"], drawdown["limit_pct"]) == ("-4.0000", "-10.0000")
+    assert (drawdown["pct"], drawdown["limit_pct"]) == ("-2.0000", "-10.0000")
     assert drawdown["series"] == [
         {"time": "2026-10-31T23:00:00Z", "pct": "0.0000"},
         {"time": "2026-11-03T09:00:00Z", "pct": "0.0000"},
-        {"time": "2026-11-09T09:00:00Z", "pct": "-5.0000"},
-        {"time": "2026-11-12T09:00:00Z", "pct": "-4.0000"},
+        {"time": "2026-11-09T09:00:00Z", "pct": "-3.0000"},
+        {"time": "2026-11-12T10:00:00Z", "pct": "-2.0000"},
     ]
 
 

@@ -35,22 +35,21 @@ def charts(client: TestClient, **params: Any) -> dict[str, Any]:
     return ok(client.get("/api/dashboard/charts", params=query))
 
 
-def test_equity_and_daily_pnl_match_the_digest_account_pnl(
+def test_equity_and_daily_pnl_match_the_digest_strategy_numbers(
     client: TestClient, week: dict[str, Trade]
 ) -> None:
-    ok(exclude(client, week["test"].id))  # excluded: still real money
+    ok(exclude(client, week["test"].id))  # as if it did not happen (PM 2026-12-03)
 
     data = charts(client)
-    metrics = digest(client)
+    combined = digest(client)["combined"]["metrics"]
 
-    assert data["equity"][-1]["cum_pnl"] == metrics["excluded"]["account_net_pnl"] == "50.00"
+    assert data["equity"][-1]["cum_pnl"] == combined["net_pnl"]["value"] == "100.00"
+    assert data["equity"][-1]["cum_pct"] == combined["net_pnl_pct"]["value"] == "1.0000"
     assert data["equity"][0]["cum_pnl"] == "0.00"
-    assert [(d["day"], d["net_pnl"], d["trades"]) for d in data["daily"]] == [
-        ("2026-11-11", "-50.00", 1),
-        ("2026-11-12", "100.00", 2),
+    assert [(d["day"], d["net_pnl"], d["pct"], d["trades"]) for d in data["daily"]] == [
+        ("2026-11-12", "100.00", "1.0000", 2),
     ]
-    assert data["equity"][-1]["cum_pct"] == "0.5000"
-    assert (data["currency"], data["trades"], data["rolling_window"]) == ("USD", 3, 20)
+    assert (data["currency"], data["trades"], data["rolling_window"]) == ("USD", 2, 20)
 
 
 def test_rolling_skips_excluded_trades(client: TestClient, week: dict[str, Trade]) -> None:
@@ -191,16 +190,9 @@ def test_home_month_equals_the_digest_month_for_the_same_selection(
     combined = metrics["combined"]["metrics"]
     assert combined["net_pnl"]["value"] == "1457.57"  # strategy money
     assert combined["net_pnl_pct"]["value"] == "7.2879"  # (10 + 4.5757) / 2: not the third
-    excluded = metrics["excluded"]
-    assert (excluded["account_net_pnl"], excluded["account_net_pnl_pct"]) == (
-        "1443.62",
-        "4.8121",
-    )
     last = every["equity"][-1]
-    assert (last["cum_pnl"], last["cum_pct"]) == (
-        excluded["account_net_pnl"],
-        excluded["account_net_pnl_pct"],
-    )
+    assert (last["cum_pnl"], last["cum_pct"]) == ("1457.57", "7.2879")
+    assert (every["total_pct"], every["accounts_counted"]) == ("7.2879", 2)
     [block] = [b for b in metrics["by_account"] if b["account_id"] == one.id]
     last_one = only_one["equity"][-1]
     assert (
@@ -245,3 +237,27 @@ def test_equal_weight_is_not_money_over_sizes(client: TestClient, session: Sessi
     assert data["total_pct"] == "1.0000"
     one = charts(client, account_id=small.id)
     assert (one["total_pct"], one["accounts_counted"]) == ("-1.0000", 1)
+
+
+def test_a_day_bar_and_the_today_kpi_average_only_the_accounts_that_traded_that_day(
+    client: TestClient, session: Session
+) -> None:
+    """PM 2026-12-03 regression: three accounts traded this week, only one today (-1.1 %): the
+    «Сьогодні» KPI and today's «P&L по днях» bar are both -1.1 %, never -1.1 / 3. An account
+    whose only trade today is excluded does not count."""
+    size = {"reference_balance": Decimal("10000.00")}
+    one, two, three = (add_account(session, f"Acc {n}", n, **size) for n in (1, 2, 3))
+    closed(session, one, WED, "300.00", "1.0")
+    closed(session, two, WED, "-200.00", "-1.0")
+    closed(session, three, TODAY, "-110.00", "-1.1")
+    closed(session, one, TODAY, "-50.00", "-0.5", excluded_from_stats=True,
+           excluded_reason="test", excluded_at=TODAY)  # fmt: skip
+
+    data = charts(client)
+    kpi = ok(client.get("/api/home"))["kpis"]["today"]
+
+    days = {d["day"]: (d["pct"], d["trades"]) for d in data["daily"]}
+    assert days == {"2026-11-11": ("0.5000", 2), "2026-11-12": ("-1.1000", 1)}
+    assert (kpi["pct"], kpi["trades"], kpi["accounts_counted"]) == ("-1.1000", 1, 1)
+    # the week: (3 - 2 - 1.1) / 3 accounts with a counted trade
+    assert (data["total_pct"], data["accounts_counted"]) == ("-0.0333", 3)
