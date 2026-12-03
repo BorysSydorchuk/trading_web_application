@@ -44,7 +44,7 @@ _GROUP_KEYS = ("key", "trades", "total_r", "r_n", "win_rate")
 _RULE_KEYS = ("rule_key", "violations", "trades", "total_r", "r_n")
 _RULES_KEYS = ("violated_trades", "violated_total_r", "violated_r_n")
 _SIDE_KEYS = ("trades", "total_r", "r_n")
-_ACCOUNT_PCT_KEYS = ("accounts", "equal_weighted")
+_ACCOUNT_PCT_KEYS = ("accounts", "sum_pct")
 
 
 @dataclass(frozen=True)

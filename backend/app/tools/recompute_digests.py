@@ -20,16 +20,18 @@ import argparse
 import io
 import logging
 import sys
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import TextIO
+from typing import Any, TextIO
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.config import Settings, get_settings
 from app.db import get_session_factory
 from app.logging_setup import setup_logging
+from app.models import Digest
 from app.services.digests import create_missing, recompute_all
 from app.system.db_mode import docker_compose_port
 from app.tools import migrate
@@ -54,6 +56,41 @@ def take_backup(settings: Settings, out: TextIO, deps: migrate.Deps | None = Non
     return migrate.make_backup(target, BACKUP_LABEL, deps, out, compose_port=compose_port)
 
 
+def _value(metrics: Mapping[str, Any], *path: str) -> str:
+    node: Any = metrics
+    for key in path:
+        node = node.get(key) if isinstance(node, Mapping) else None
+    return "—" if node is None else str(node)
+
+
+def _headline(metrics: Mapping[str, Any]) -> tuple[str, str]:
+    """The two all-accounts % the owner reads: strategy trades, and all trades (the sum line;
+    older snapshots kept the average as ``equal_weighted``)."""
+    strategy = _value(metrics, "combined", "metrics", "net_pnl_pct", "value")
+    every = _value(metrics, "account_pct", "sum_pct")
+    if every == "—":
+        every = _value(metrics, "account_pct", "equal_weighted")
+    return strategy, every
+
+
+def _changes(
+    before: Mapping[int, tuple[str, tuple[str, str]]],
+    after: Sequence[Digest],
+    changed: Sequence[int],
+) -> list[str]:
+    lines = []
+    for digest in after:
+        if digest.id not in changed:
+            continue
+        label, (old_s, old_a) = before[digest.id]
+        new_s, new_a = _headline(digest.metrics)
+        lines.append(
+            f"  {label}: % угод у статистиці {old_s} → {new_s}; "  # noqa: RUF001
+            f"сума % угод (з виключеними) {old_a} → {new_a}"
+        )
+    return lines
+
+
 def run(
     session: Session,
     *,
@@ -68,8 +105,13 @@ def run(
     path = backup() if apply else None
     if path is not None:
         print(f"Резервна копія: {path}", file=out)
+    digests = session.scalars(select(Digest).order_by(Digest.period_start, Digest.id)).all()
+    before = {
+        d.id: (f"{d.kind} {d.period_start}..{d.period_end}", _headline(d.metrics)) for d in digests
+    }
     result = recompute_all(session, now)
     changed = [digest_id for digest_id, diff in result if diff]
+    detail = _changes(before, digests, changed)
     created = create_missing(session, now) if missing else []
     # read before the rollback / commit expires the rows
     lines = [f"  {d.kind} {d.period_start}..{d.period_end}: угод {n}" for d, n in created]
@@ -87,6 +129,8 @@ def run(
     print(
         f"Дайджестів: {len(result)}, змінилися числа: {len(changed)} {changed} ({mode})", file=out
     )
+    for line in detail:
+        print(line, file=out)
     if missing:
         print(f"Відсутні дайджести закритих періодів, створено: {len(created)} ({mode})", file=out)
         for line in lines:

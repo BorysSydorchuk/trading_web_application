@@ -14,6 +14,7 @@ class EquityPointOut(BaseModel):
     time: UtcDatetime
     cum_pnl: Money
     cum_pct: Pct | None
+    cum_r: Pct  # running sum of R (a trade without R adds 0)
 
 
 class DayPnlOut(BaseModel):
@@ -41,8 +42,7 @@ class HomeCharts(BaseModel):
     daily: list[DayPnlOut]
     rolling: list[RollingPointOut]
     rolling_window: int
-    # «Головна» %-only (owner 2026-11-27): the range result in % (equal-weighted average of the
-    # accounts' %, `app.domain.equal_weight`), the plain sum of R, and how many accounts count.
+    # «Головна» %-only: the range result in % (sum of the trade %, `app.domain.pct_sum`, owner
+    # decision 2026-12-03) and the plain sum of R.
     total_pct: Pct | None
     total_r: Pct | None
-    accounts_counted: int

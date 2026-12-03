@@ -89,8 +89,10 @@ def test_empty_range_and_errors(client: TestClient, account: Account) -> None:
     empty = charts(client)
     assert (empty["trades"], empty["daily"], empty["rolling"]) == (0, [], [])
     assert empty["equity"] == [
-        {"time": "2026-11-08T23:00:00Z", "cum_pnl": "0.00", "cum_pct": "0.0000"}
+        {"time": "2026-11-08T23:00:00Z", "cum_pnl": "0.00", "cum_pct": "0.0000", "cum_r": "0.0000"}
     ]
+    assert (empty["total_pct"], empty["total_r"]) == ("0.0000", None)
+    assert "accounts_counted" not in empty
 
     bad = client.get("/api/dashboard/charts", params={"from": WEEK_TO, "to": WEEK_FROM})
     assert bad.status_code == 422
@@ -189,10 +191,11 @@ def test_home_month_equals_the_digest_month_for_the_same_selection(
 
     combined = metrics["combined"]["metrics"]
     assert combined["net_pnl"]["value"] == "1457.57"  # strategy money
-    assert combined["net_pnl_pct"]["value"] == "7.2879"  # (10 + 4.5757) / 2: not the third
+    # 1000 / 10000 = 10 % + 457.57 / 10000 = 4.5757 % = 14.5757 %; not the third's -0.1395 %
+    assert combined["net_pnl_pct"]["value"] == "14.5757"
     last = every["equity"][-1]
-    assert (last["cum_pnl"], last["cum_pct"]) == ("1457.57", "7.2879")
-    assert (every["total_pct"], every["accounts_counted"]) == ("7.2879", 2)
+    assert (last["cum_pnl"], last["cum_pct"], last["cum_r"]) == ("1457.57", "14.5757", "3.0000")
+    assert (every["total_pct"], every["total_r"]) == ("14.5757", "3.0000")
     [block] = [b for b in metrics["by_account"] if b["account_id"] == one.id]
     last_one = only_one["equity"][-1]
     assert (
@@ -205,10 +208,10 @@ def test_home_month_equals_the_digest_month_for_the_same_selection(
     )
 
 
-# --- «Головна» %-only: equal-weighted percent (owner 2026-11-27) ---------------------------
+# --- «Головна» %-only: the sum of the trade % (owner decision 2026-12-03) --------------------
 
 
-def test_10k_and_100k_accounts_with_the_same_percent_combine_to_it(
+def test_10k_and_100k_accounts_with_the_same_percent_add_up(
     client: TestClient, session: Session
 ) -> None:
     small = add_account(session, "10K", 11, reference_balance=Decimal("10000.00"))
@@ -218,14 +221,14 @@ def test_10k_and_100k_accounts_with_the_same_percent_combine_to_it(
 
     data = charts(client)
 
-    assert data["total_pct"] == "2.0000"
-    assert data["equity"][-1]["cum_pct"] == "2.0000"
-    assert [d["pct"] for d in data["daily"]] == ["2.0000"]
+    assert data["total_pct"] == "4.0000"  # 2 + 2
+    assert [p["cum_pct"] for p in data["equity"]] == ["0.0000", "2.0000", "4.0000"]
+    assert [d["pct"] for d in data["daily"]] == ["4.0000"]
     assert data["total_r"] == "3.5000"  # plain sum
-    assert data["accounts_counted"] == 2
+    assert [p["cum_r"] for p in data["equity"]] == ["0.0000", "2.0000", "3.5000"]
 
 
-def test_equal_weight_is_not_money_over_sizes(client: TestClient, session: Session) -> None:
+def test_the_sum_is_not_money_over_sizes(client: TestClient, session: Session) -> None:
     small = add_account(session, "10K", 11, reference_balance=Decimal("10000.00"))
     big = add_account(session, "100K", 12, reference_balance=Decimal("100000.00"))
     closed(session, small, TODAY, "-100.00", "-1.0")  # -1 %
@@ -233,18 +236,19 @@ def test_equal_weight_is_not_money_over_sizes(client: TestClient, session: Sessi
 
     data = charts(client)
 
-    # (-1 + 3) / 2 = +1 %, not 2900 / 110000 = 2.6364 %
-    assert data["total_pct"] == "1.0000"
+    # -1 + 3 = +2 %: not the average +1 %, not 2900 / 110000 = 2.6364 %
+    assert data["total_pct"] == "2.0000"
     one = charts(client, account_id=small.id)
-    assert (one["total_pct"], one["accounts_counted"]) == ("-1.0000", 1)
+    assert one["total_pct"] == "-1.0000"
 
 
-def test_a_day_bar_and_the_today_kpi_average_only_the_accounts_that_traded_that_day(
+def test_a_day_bar_and_the_today_kpi_sum_only_that_days_counted_trades(
     client: TestClient, session: Session
 ) -> None:
-    """PM 2026-12-03 regression: three accounts traded this week, only one today (-1.1 %): the
-    «Сьогодні» KPI and today's «P&L по днях» bar are both -1.1 %, never -1.1 / 3. An account
-    whose only trade today is excluded does not count."""
+    """PM 2026-12-03 regression, under the sum rule: three accounts traded this week, only one
+    today (-1.1 %): the «Сьогодні» KPI and today's «P&L по днях» bar are both -1.1 %, never
+    diluted by the other accounts. An excluded trade today does not count. The day bars add up
+    to the week total."""
     size = {"reference_balance": Decimal("10000.00")}
     one, two, three = (add_account(session, f"Acc {n}", n, **size) for n in (1, 2, 3))
     closed(session, one, WED, "300.00", "1.0")
@@ -257,7 +261,53 @@ def test_a_day_bar_and_the_today_kpi_average_only_the_accounts_that_traded_that_
     kpi = ok(client.get("/api/home"))["kpis"]["today"]
 
     days = {d["day"]: (d["pct"], d["trades"]) for d in data["daily"]}
-    assert days == {"2026-11-11": ("0.5000", 2), "2026-11-12": ("-1.1000", 1)}
-    assert (kpi["pct"], kpi["trades"], kpi["accounts_counted"]) == ("-1.1000", 1, 1)
-    # the week: (3 - 2 - 1.1) / 3 accounts with a counted trade
-    assert (data["total_pct"], data["accounts_counted"]) == ("-0.0333", 3)
+    # Wed: +3 % - 2 % = +1 %; today: -1.1 % (the excluded -0.5 % is out)
+    assert days == {"2026-11-11": ("1.0000", 2), "2026-11-12": ("-1.1000", 1)}
+    assert (kpi["pct"], kpi["trades"]) == ("-1.1000", 1)
+    # the week: 3 - 2 - 1.1 = -0.1 %, the same as 1 + (-1.1) from the day bars
+    assert data["total_pct"] == "-0.1000"
+    assert sum(Decimal(d["pct"]) for d in data["daily"]) == Decimal(data["total_pct"])
+
+
+def test_golden_week_three_accounts_sum_days_add_up_and_r_view(
+    client: TestClient, session: Session
+) -> None:
+    """Owner 2026-12-03 golden case, the week 30.11-06.12: Key 100k +1.77 %, FN Stellar Funded
+    +2.32 %, FN Stellar Funded 2 -1.07 % -> the week +3.02 % (never the average 1.01 %). The day
+    bars add up to the week; the R view is the sum of the same trades' R."""
+    key = add_account(session, "Key 100k", 21, reference_balance=Decimal("100000.00"))
+    fn1 = add_account(session, "FN Stellar Funded", 22, reference_balance=Decimal("10000.00"))
+    fn2 = add_account(session, "FN Stellar Funded 2", 23, reference_balance=Decimal("10000.00"))
+    day = datetime(2026, 11, 30, 9, tzinfo=UTC)
+    closed(session, key, day, "3985.00", "2.0")  # +3.985 %
+    closed(session, key, day + timedelta(days=1), "-964.50", "-1.0")  # -0.9645 %
+    closed(session, key, day + timedelta(days=2), "-1250.50", "-1.0")  # -1.2505 %
+    closed(session, fn1, day + timedelta(days=2, hours=1), "232.00", "1.5")  # +2.32 %
+    closed(session, fn2, day + timedelta(days=3), "-107.00", "-1.0")  # -1.07 %
+    closed(session, fn2, day + timedelta(days=3, hours=1), "0.00", None)  # no R: adds 0R
+
+    data = charts(client, **{"from": "2026-11-30", "to": "2026-12-06"})
+
+    # Key 3.985 - 0.9645 - 1.2505 = 1.77; + 2.32 - 1.07 = 3.02
+    assert data["total_pct"] == data["equity"][-1]["cum_pct"] == "3.0200"
+    days = [d["pct"] for d in data["daily"]]
+    assert days == ["3.9850", "-0.9645", "1.0695", "-1.0700"]
+    assert sum(Decimal(d) for d in days) == Decimal(data["total_pct"])
+    assert data["total_r"] == data["equity"][-1]["cum_r"] == "0.5000"  # 2 - 1 - 1 + 1.5 - 1
+    assert [p["cum_r"] for p in data["equity"]] == [
+        "0.0000", "2.0000", "1.0000", "0.0000", "1.5000", "0.5000", "0.5000",
+    ]  # fmt: skip
+    assert "accounts_counted" not in data
+
+
+def test_no_trade_and_an_account_without_a_size_gives_no_percent_as_home(
+    client: TestClient, session: Session
+) -> None:
+    add_account(session, "Sized", 31, reference_balance=Decimal("10000.00"))
+    add_account(session, "Sizeless", 32, reference_balance=Decimal("0"))
+
+    data = charts(client)
+    kpis = ok(client.get("/api/home"))["kpis"]
+
+    assert data["total_pct"] is None
+    assert kpis["drawdown"]["pct"] is None

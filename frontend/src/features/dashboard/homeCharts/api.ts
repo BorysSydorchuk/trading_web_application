@@ -8,14 +8,13 @@ export interface HomeCharts {
   to: string
   currency: string | null
   trades: number
-  equity: { time: string; cum_pnl: string; cum_pct: string | null }[]
+  equity: { time: string; cum_pnl: string; cum_pct: string | null; cum_r: string }[]
   daily: { day: string; net_pnl: string; pct: string | null; trades: number }[]
   rolling: { time: string; n: number; win_rate: string; avg_r: string | null }[]
   rolling_window: number
-  /** «Головна» %-only: range result (equal-weighted %), plain sum of R, accounts counted. */
+  /** «Головна» %-only: range result (sum of the trades' %, owner 2026-12-03) and the sum of R. */
   total_pct: string | null
   total_r: string | null
-  accounts_counted: number
 }
 
 export const homeChartKeys = {

@@ -4,10 +4,9 @@ Closed trades of non-archived accounts (one account or all). The range is Brusse
 ``from``..``to`` inclusive. Only trades of the statistics: an M8-01 excluded trade is as if it
 did not happen (PM 2026-12-03). Rolling win rate / average R: the window reaches back before the
 range start, then shown for the range only.
-Percent of account size (owner 2026-11-27, «Головна» %-only): equal-weighted, every counted
-account the same (`app.domain.equal_weight`): one account -> its percent; all -> the average of
-the percents of the accounts with a trade in the range; a day bar -> of those with a trade that
-day.
+Percent (owner decision 2026-12-03, `app.domain.pct_sum`): the sum of the trades' % of their
+own account's size, one account or all; the day bars add up to the range total. R: the running
+sum of the trades' R (`cum_r`, the «R» view of the hero chart).
 """
 
 from __future__ import annotations
@@ -19,8 +18,8 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.config_files import ConfigError, get_rules
-from app.domain import equal_weight as ew
 from app.domain import home_charts as hc
+from app.domain import pct_sum as ps
 from app.domain.sessions import DEFAULT_TZ
 from app.errors import ApiError, config_error
 from app.models import Account, Trade
@@ -107,10 +106,13 @@ def build(db: Session, start: date, end: date, account_id: int | None) -> schema
             {"currencies": sorted(currencies)},
         )
     sizes = {a.id: a.reference_balance for a in accounts}
-    weighted = [account_id] if account_id is not None else sorted(active)
-    base = ew.basis(sizes, weighted)
-    cum = ew.cumulative(in_range, base)
-    per_day = ew.by_day(in_range, sizes)
+    # as «Головна» KPIs: one account needs its size; with no trade, every account does
+    sizeless = (account_id is not None and not ps.usable(sizes.get(account_id))) or (
+        not in_range and not all(ps.usable(s) for s in sizes.values())
+    )
+    cum = [None] * (len(in_range) + 1) if sizeless else ps.cumulative(in_range, sizes)
+    cum_r = ps.cumulative_r(in_range)
+    per_day = {} if sizeless else ps.by_day(in_range, sizes)
     rolling = [p for p in hc.rolling(every, breakeven_r=breakeven_r) if p.time >= lo]
     return schemas.HomeCharts(
         from_=start,
@@ -118,8 +120,8 @@ def build(db: Session, start: date, end: date, account_id: int | None) -> schema
         currency=next(iter(currencies)) if len(currencies) == 1 else None,
         trades=len(in_range),
         equity=[
-            schemas.EquityPointOut(time=p.time, cum_pnl=p.cum_pnl, cum_pct=pct)
-            for p, pct in zip(hc.equity(in_range, start), cum, strict=True)
+            schemas.EquityPointOut(time=p.time, cum_pnl=p.cum_pnl, cum_pct=pct, cum_r=r)
+            for p, pct, r in zip(hc.equity(in_range, start), cum, cum_r, strict=True)
         ],
         daily=[
             schemas.DayPnlOut(day=d.day, net_pnl=d.net_pnl, pct=per_day.get(d.day), trades=d.trades)
@@ -131,6 +133,5 @@ def build(db: Session, start: date, end: date, account_id: int | None) -> schema
         ],
         rolling_window=hc.ROLLING_WINDOW,
         total_pct=cum[-1],
-        total_r=ew.total_r(in_range),
-        accounts_counted=len(weighted),
+        total_r=ps.total_r(in_range),
     )

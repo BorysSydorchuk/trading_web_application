@@ -1237,12 +1237,13 @@ export const uk = {
       range: 'Період графіка',
       ranges: { week: 'Тиждень', month: 'Місяць', months3: '3 міс', year: 'Рік', all: 'Усе', custom: 'Дати' },
       back: '← Крива P&L',
-      pnlSub: (totalR: string, average: string) => [totalR, average].filter(Boolean).join(' · '),
-      totalR: (r: string) => `разом ${r}`,
-      /** Combined % of «Усі рахунки»: each account counts the same (DECISIONS 2026-11-27). */
-      average: 'середнє по рахунках',
+      /** The other unit of the hero result («разом +1.2R» in % view, «разом +3.0%» in R view). */
+      totalOther: (value: string) => `разом ${value}`,
+      /** %/R toggle of the P&L charts (owner 2026-12-03): «Усі рахунки» % is the sum of the trades' %. */
+      unit: 'Одиниці графіка',
+      units: { pct: '%', r: 'R' },
+      trades: (count: number) => trades(count),
       todayTitle: 'Сьогодні · P&L протягом дня',
-      todaySub: (count: number, average: string) => [trades(count), average].filter(Boolean).join(' · '),
       winRateTitle: (n: number) => `Win rate · ковзне вікно ${n} угод`,
       winRateSub: (n: number) => `останні ${trades(n)} стратегії`,
       avgRTitle: (n: number) => `Середній R · ковзне вікно ${n} угод`,
@@ -1398,10 +1399,10 @@ export const uk = {
       hint: 'Лише закриті угоди з початковим SL і порахованим MFE; виключені угоди не входять.',
     },
     accountPct: {
-      /** «Усі рахунки» only (owner 2026-12-01): the same number as «Головна». */
+      /** «Усі рахунки» only (owner 2026-12-03): the same number as «Головна». */
       title: 'P&L рахунків',
-      equalWeighted: 'середнє по рахунках',
-      hint: 'Як на «Головній»: % кожного рахунку від його розміру, кожен рахунок важить однаково.',
+      sum: 'Сума % угод',
+      hint: 'Кожна угода (з виключеними) у % від розміру свого рахунку, усе додається.',
     },
     excluded: {
       title: 'Виключені угоди',

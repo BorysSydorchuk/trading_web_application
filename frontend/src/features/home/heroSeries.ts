@@ -9,6 +9,7 @@ import { type AxisCandidate, dateCandidates, pointCandidates } from './axisLabel
 import { MAX_LOSS_WARN_PCT } from './chartMath'
 import { brusselsDayMonth, brusselsHourMinute, brusselsMonth } from './dates'
 import type { ChartKind, ChartPoint } from './HeroChart'
+import type { HeroUnit } from './heroUnit'
 import type { HomeData } from './types'
 
 export const HERO_METRICS = ['pnl', 'today', 'win_rate', 'avg_r', 'max_loss'] as const
@@ -16,6 +17,7 @@ export type HeroMetric = (typeof HERO_METRICS)[number]
 export type KpiMetric = Exclude<HeroMetric, 'pnl'>
 
 const t = uk.home.hero
+const trades = t.trades
 const k = uk.home.kpis
 
 export type ValueTone = 'profit' | 'loss' | 'accent' | 'neutral'
@@ -52,9 +54,6 @@ function toPoints(raws: readonly (string | null)[]): ChartPoint[] {
     .map((raw) => ({ raw, value: Number(raw) }))
     .filter((p) => Number.isFinite(p.value))
 }
-
-/** «середнє по рахунках» when the % averages more than one account. */
-const averageNote = (accounts: number) => (accounts > 1 ? t.average : '')
 
 /** Long ranges label month starts when the actual span is long enough (axisLabels.ts). */
 const MONTH_LABEL_PRESETS: ReadonlySet<RangePreset> = new Set(['months3', 'year', 'all'])
@@ -105,21 +104,33 @@ export function periodTitle(selection: ChartSelection, range: { from: string; to
   return t.periods[selection.preset]
 }
 
-/** «Головна» shows percentages only (owner 2026-11-27): the range result in % of the account size,
- *  equal-weighted over the accounts for «Усі рахунки», and the total R as the secondary value. */
-export function pnlView(charts: HomeCharts | undefined, period: string, preset: RangePreset): HeroView {
+/** The headline in the chosen unit and the other unit as the secondary value («разом …»). */
+function unitValues(unit: HeroUnit, pctValue: string | null, rValue: string | null) {
+  const main = unit === 'r' ? rValue : pctValue
+  const other = unit === 'r' ? (pctValue === null ? '' : pctSigned(pctValue)) : rValue === null ? '' : r(rValue)
+  return {
+    total: main === null ? uk.common.empty : unit === 'r' ? r(main) : pctSigned(main),
+    totalTone: signTone(main),
+    other: other ? t.totalOther(other) : '',
+    format: unit === 'r' ? r : pctSigned,
+  }
+}
+
+/** «Головна» shows percentages only (owner 2026-11-27): the range result as the sum of the trades'
+ *  % of their own account (owner 2026-12-03), or the sum of their R in the «R» view. */
+export function pnlView(charts: HomeCharts | undefined, period: string, preset: RangePreset, unit: HeroUnit = 'pct'): HeroView {
   const equity = charts?.equity ?? []
-  const total = charts?.total_pct ?? null
+  const values = unitValues(unit, charts?.total_pct ?? null, charts?.total_r ?? null)
   return {
     title: t.pnlTitle(period),
-    total: total !== null ? pctSigned(total) : uk.common.empty,
-    totalTone: signTone(total),
-    sub: charts ? t.pnlSub(charts.total_r !== null ? t.totalR(r(charts.total_r)) : '', averageNote(charts.accounts_counted)) : '',
+    total: values.total,
+    totalTone: values.totalTone,
+    sub: charts ? values.other : '',
     kind: 'money',
-    points: toPoints(equity.map((p) => p.cum_pct)),
+    points: toPoints(equity.map((p) => (unit === 'r' ? p.cum_r : p.cum_pct))),
     xLabels: dateCandidates(spanTimes(equity), MONTH_LABEL_PRESETS.has(preset)),
     note: dataFromNote(charts),
-    format: pctSigned,
+    format: values.format,
     empty: uk.dashboard.charts.empty,
   }
 }
@@ -144,23 +155,28 @@ function maxLossView({ kpis }: HomeData): HeroView {
   }
 }
 
+/** P&L-type views follow the %/R toggle; the others ignore it. */
+export const hasUnit = (metric: HeroMetric) => metric === 'pnl' || metric === 'today'
+
 /** One of the four KPI metrics from `GET /api/home`. */
-export function kpiView(metric: KpiMetric, data: HomeData): HeroView {
+export function kpiView(metric: KpiMetric, data: HomeData, unit: HeroUnit = 'pct'): HeroView {
   const { kpis } = data
   switch (metric) {
-    case 'today':
+    case 'today': {
+      const values = unitValues(unit, kpis.today.pct, kpis.today.total_r)
       return {
         title: t.todayTitle,
-        total: pctSigned(kpis.today.pct),
-        totalTone: signTone(kpis.today.pct),
-        sub: t.todaySub(kpis.today.trades, averageNote(kpis.today.accounts_counted)),
+        total: values.total,
+        totalTone: values.totalTone,
+        sub: [trades(kpis.today.trades), values.other].filter(Boolean).join(' · '),
         kind: 'money',
-        points: toPoints(kpis.today.series.map((p) => p.cum_pct)),
+        points: toPoints(kpis.today.series.map((p) => (unit === 'r' ? p.cum_r : p.cum_pct))),
         xLabels: pointCandidates(kpis.today.series.map((p) => p.time), brusselsHourMinute),
         note: '',
-        format: pctSigned,
+        format: values.format,
         empty: t.todayEmpty,
       }
+    }
     case 'win_rate':
       return {
         title: t.winRateTitle(kpis.win_rate.window),
