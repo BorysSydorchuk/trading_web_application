@@ -91,3 +91,9 @@ def test_each_day_averages_only_the_accounts_that_traded_that_day() -> None:
     ]
     by_day = ew.by_day(trades, sizes)
     assert list(by_day.values()) == [D("0.5000"), D("-1.1000")]  # (3 - 2) / 2, then alone
+
+
+def test_a_day_with_a_sizeless_account_has_no_percent_other_days_keep_theirs() -> None:
+    sizes = {1: D("10000"), 2: D("0")}
+    trades = [_t(1, 1, "100"), _t(2, 2, "50", minutes=24 * 60)]
+    assert list(ew.by_day(trades, sizes).values()) == [D("1.0000"), None]

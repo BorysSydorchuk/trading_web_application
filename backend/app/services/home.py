@@ -607,7 +607,7 @@ def build_home(db: Session, now: datetime, account_id: int | None, data_dir: Pat
     since = min(period.midnight(period.month), period.midnight(period.monday))
     trades = _closed_since(db, ids, since)
     opened = _open_trades(db, accounts)
-    _check_currency(accounts, trades)
+    _check_currency(accounts, hc.counted(trades))  # as the charts: % never adds currencies
     path = snapshot.snapshot_path(data_dir)
     live = snapshot.read_snapshot(path) if opened else {}
     current = _current_snapshot_accounts(db, path, {a.id for _, a in opened})

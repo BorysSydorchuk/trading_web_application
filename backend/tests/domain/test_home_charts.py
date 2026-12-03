@@ -35,7 +35,7 @@ def test_equity_starts_at_zero_at_the_range_start_and_runs_through_every_trade()
     assert points[0].time == datetime(2026, 11, 8, 23, 0, tzinfo=UTC)  # Mon 00:00 Brussels
 
 
-def test_equity_includes_excluded_trades_real_money() -> None:
+def test_equity_runs_over_every_trade_passed() -> None:
     points = equity(
         [trade(1, "100", "1"), trade(2, "-30", "-0.3", hours=1, excluded=True)], date(2026, 11, 9)
     )

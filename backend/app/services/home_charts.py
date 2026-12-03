@@ -107,11 +107,10 @@ def build(db: Session, start: date, end: date, account_id: int | None) -> schema
             {"currencies": sorted(currencies)},
         )
     sizes = {a.id: a.reference_balance for a in accounts}
-    usable_sizes = {a: s for a, s in sizes.items() if s.is_finite() and s > 0}
     weighted = [account_id] if account_id is not None else sorted(active)
     base = ew.basis(sizes, weighted)
     cum = ew.cumulative(in_range, base)
-    per_day = ew.by_day(in_range, usable_sizes)
+    per_day = ew.by_day(in_range, sizes)
     rolling = [p for p in hc.rolling(every, breakeven_r=breakeven_r) if p.time >= lo]
     return schemas.HomeCharts(
         from_=start,

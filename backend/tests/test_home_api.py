@@ -833,3 +833,17 @@ def test_open_total_pct_averages_the_accounts(
 
     assert [p["pnl_pct"] for p in data["open_positions"]] == ["1.0000", "1.0000"]
     assert data["open_totals"]["pnl_pct"] == "1.0000"  # not 1100 / 110000 by accident: both 1 %
+
+
+def test_drawdown_ignores_an_excluded_trade(
+    client: TestClient, session: Session, alpha: Account
+) -> None:
+    """PM 2026-12-03: the -500 excluded trade is as if it did not happen."""
+    closed(session, alpha, NOV_3, "200.00")
+    closed(session, alpha, MON, "-500.00", **EXCLUDED)
+    closed(session, alpha, TODAY, "100.00")
+
+    drawdown = home(client)["kpis"]["drawdown"]
+
+    assert drawdown["pct"] == "0.0000"
+    assert [p["pct"] for p in drawdown["series"]] == ["0.0000", "0.0000", "0.0000"]
