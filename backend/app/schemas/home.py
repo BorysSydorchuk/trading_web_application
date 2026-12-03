@@ -175,7 +175,7 @@ class OpenPositionOut(BaseModel):
 
 class OpenTotalsOut(BaseModel):
     pnl: Money | None
-    # Equal-weighted average of the accounts' open P&L % (None when any value is unknown).
+    # Sum of each position's P&L % of its own account (None when any value is unknown).
     pnl_pct: Pct | None
     risk_pct: Pct | None
     price_time: UtcDatetime | None

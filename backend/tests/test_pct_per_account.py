@@ -227,6 +227,10 @@ def test_an_equal_weighted_snapshot_never_shows_its_average(
     assert shown["excluded"]["account_net_pnl_pct"] is None
     assert shown["account_pct"] == {"accounts": 2}
     assert "equal_weighted" not in str(shown["account_pct"])
+    # the old average curve is not drawn: the UI asks for «Оновити»
+    combined_curve = shown["charts"]["equity"]["combined"]
+    assert combined_curve and all("cum_pct" not in p for p in combined_curve)
+    assert all("cum_pct" in p for c in shown["charts"]["equity"]["by_account"] for p in c["points"])
     # R-based ratios were already right in these snapshots: kept
     fresh = created["metrics"]["combined"]
     assert shown["combined"]["metrics"]["profit_factor"] == fresh["metrics"]["profit_factor"]

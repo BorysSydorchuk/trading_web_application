@@ -281,9 +281,8 @@ def _snapshot(db: Session, kind: dm.PeriodKind, start: date, end: date) -> Json:
     accounts = {a.id: a for a in db.scalars(select(Account))}
     loaded = _load_trades(db, dm.norm_window_start(kind, start), end, specs, breakeven_r)
     # M8-01: every strategy number (period, norm window, sections, charts) skips excluded
-    # trades, their accounts in the percent average included (PM 2026-12-01: as if they did
-    # not happen); they are listed apart so the totals reconcile with the account, whose
-    # «середнє по рахунках» does count them.
+    # trades (PM 2026-12-01: as if they did not happen); they are listed apart so the totals
+    # reconcile with the accounts, whose «Сума % угод» line does count them.
     period = dm.trades_in_period(loaded.strategy, kind, start)
     excluded = dm.trades_in_period(loaded.excluded, kind, start)
     trades = _Trades(

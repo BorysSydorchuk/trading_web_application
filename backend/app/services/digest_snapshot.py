@@ -44,9 +44,9 @@ METRIC_ORDER: tuple[str, ...] = (
     "max_drawdown",
     "max_drawdown_pct",
 )
-# Snapshots with this mark have equal-weighted percents and R-based profit factor / best / worst
-# trade (owner rule 2026-12-01); older ones hold percents of the summed account sizes and
-# money-based ones (see ``without_legacy_pct``).
+# Snapshots with this mark hold the sum of the trades' % (owner decision 2026-12-03). Older ones
+# hold the equal-weighted average («equal_weighted», 2026-12-01, R-based ratios) or, without a
+# mark, percents of the summed account sizes and money-based ratios (see ``without_legacy_pct``).
 PCT_BASIS = "pct_sum"
 PCT_METRICS: tuple[str, ...] = ("net_pnl_pct", "max_drawdown_pct")
 _NO_NORM = dm.NormResult(value=None, norm_mean=None, norm_sd=None, deviation=None)
@@ -350,7 +350,7 @@ def build_snapshot(inp: SnapshotInput) -> Json:
     }
 
 
-# --- snapshots saved before the owner rule 2026-12-01 ----------------------------------------
+# --- snapshots saved before the current percent rule (2026-12-03) ------------------------------
 
 
 def _mapping(value: Any) -> Mapping[str, Any]:
@@ -408,7 +408,17 @@ def without_legacy_pct(metrics: Mapping[str, Any]) -> Json:
     if "account_pct" in shown:
         kept = _mapping(shown["account_pct"]).items()
         shown["account_pct"] = {k: v for k, v in kept if k == "accounts"}
+    if several and "charts" in shown:
+        shown["charts"] = _without_combined_curve_pct(_mapping(shown["charts"]))
     return shown
+
+
+def _without_combined_curve_pct(charts: Mapping[str, Any]) -> Json:
+    """The combined curve without its old percents: the UI then asks for «Оновити» instead of
+    drawing an average (or a percent of the summed sizes)."""
+    equity = _mapping(charts.get("equity"))
+    points = [{k: v for k, v in p.items() if k != "cum_pct"} for p in _rows(equity.get("combined"))]
+    return {**charts, "equity": {**equity, "combined": points}}
 
 
 _NUMBER_PARTS = ("combined", "by_account", "breakdowns", "bias", "excluded", "trade_ids")

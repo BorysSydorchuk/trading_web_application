@@ -206,7 +206,7 @@ class NormResult:
 class EquityPoint:
     time: datetime
     cum_pnl: Decimal
-    cum_pct: Decimal | None  # equal-weighted running percent; None without a basis
+    cum_pct: Decimal | None  # running sum of the trade %; None without a usable size
 
 
 @dataclass(frozen=True)

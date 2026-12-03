@@ -138,7 +138,7 @@ def by_day(
     trades: Iterable[PctTrade], sizes: Mapping[int, Decimal | None]
 ) -> dict[date, Decimal | None]:
     """Sum of the trade % per Brussels close date (4 dp); a day with a trade of an account
-    without a usable size is None. The days add up to the range total."""
+    without a usable size is None. The days add up to the range total (up to 4 dp rounding)."""
     days: dict[date, Decimal] = {}
     unknown: set[date] = set()
     for t in ordered(trades):
