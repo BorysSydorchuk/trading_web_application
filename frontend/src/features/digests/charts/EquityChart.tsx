@@ -13,7 +13,7 @@ const PAD = 6
 
 /**
  * Running P&L in % after each trade of the period (plain SVG, DECISIONS: no chart library): one
- * account in % of its size, all accounts as the average of the accounts (owner 2026-12-01).
+ * account in % of its size, all accounts as the running sum of the trades' % (owner 2026-12-03).
  * The API curve already starts with a 0 point at the period start, so it is drawn as given
  * and the trade count is the points after that origin.
  * Floats are used only for the geometry; the shown total is the API string.

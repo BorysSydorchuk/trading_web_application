@@ -83,8 +83,8 @@ export interface FirmDay {
 }
 
 export interface HomeKpis {
-  /** pct and cum_pct: equal-weighted average of the accounts' % (accounts_counted of them). */
-  today: { pnl: string; pct: string | null; trades: number; accounts_counted: number; series: { time: string; cum_pnl: string; cum_pct: string | null }[] }
+  /** pct / cum_pct: sum of the trades' % of their own account; total_r / cum_r: sum of R. */
+  today: { pnl: string; pct: string | null; total_r: string | null; trades: number; series: { time: string; cum_pnl: string; cum_pct: string | null; cum_r: string }[] }
   /** No strategy trades: value null, n 0, series []. */
   win_rate: { value: string | null; n: number; window: number; series: { time: string; value: string }[] }
   avg_r: { value: string | null; n: number; window: number; series: { time: string; value: string }[] }

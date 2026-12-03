@@ -311,17 +311,24 @@ def test_mixed_currencies_are_409(client: TestClient, session: Session, alpha: A
 def test_today_kpi_runs_from_zero_at_brussels_midnight(
     client: TestClient, session: Session, alpha: Account
 ) -> None:
-    closed(session, alpha, TODAY, "250.00")
-    closed(session, alpha, TODAY + timedelta(hours=1), "-50.00", **EXCLUDED)
-    closed(session, alpha, MON, "100.00")
+    closed(session, alpha, TODAY, "250.00", r_multiple=D("2.5"))
+    closed(session, alpha, TODAY + timedelta(hours=1), "-50.00", r_multiple=D(-1), **EXCLUDED)
+    closed(session, alpha, MON, "100.00", r_multiple=D(1))
 
     today = home(client)["kpis"]["today"]
 
-    # the excluded -50 is as if it did not happen (PM 2026-12-03)
+    # the excluded -50 / -1R is as if it did not happen (PM 2026-12-03)
     assert (today["pnl"], today["pct"], today["trades"]) == ("250.00", "2.5000", 1)
+    assert today["total_r"] == "2.5000"
+    assert "accounts_counted" not in today
     assert today["series"] == [
-        {"time": MIDNIGHT, "cum_pnl": "0.00", "cum_pct": "0.0000"},
-        {"time": "2026-11-12T09:00:00Z", "cum_pnl": "250.00", "cum_pct": "2.5000"},
+        {"time": MIDNIGHT, "cum_pnl": "0.00", "cum_pct": "0.0000", "cum_r": "0.0000"},
+        {
+            "time": "2026-11-12T09:00:00Z",
+            "cum_pnl": "250.00",
+            "cum_pct": "2.5000",
+            "cum_r": "2.5000",
+        },
     ]
 
 
@@ -594,8 +601,8 @@ def test_open_positions_in_two_currencies_have_no_pnl_total_instead_of_409(
 
     assert [p["pnl"] for p in data["open_positions"]] == ["10.00", "20.00"]
     assert data["open_totals"]["pnl"] is None
-    assert data["open_totals"]["pnl_pct"] == "0.1500"  # (0.1 % + 0.2 %) / 2: the only total shown
-    assert data["open_totals"]["risk_pct"] == "1.0000"  # (1 % + 1 %) / 2, not their sum
+    assert data["open_totals"]["pnl_pct"] == "0.3000"  # 0.1 % + 0.2 %: the only total shown
+    assert data["open_totals"]["risk_pct"] == "2.0000"  # 1 % + 1 %: the sum, not the average
 
 
 def synced(session: Session, account: Account, equity: str, at: datetime) -> None:
@@ -799,23 +806,24 @@ def test_max_loss_and_month_bar_use_the_account_firm_rules_from_settings(
     assert (month["loss_pct"], month["profit_pct"]) == ("-8.0000", None)
 
 
-# --- «Головна» %-only: equal weight through the API (owner 2026-11-27) ---------------------
+# --- «Головна» %-only: the sum of the trade % through the API (owner 2026-12-03) -----------
 
 
-def test_today_kpi_of_a_10k_and_a_100k_account_with_the_same_percent(
+def test_today_kpi_of_a_10k_and_a_100k_account_is_the_sum_of_their_percents(
     client: TestClient, session: Session, alpha: Account
 ) -> None:
     big = add_account(session, "Big", 2, reference_balance=D("100000.00"))
-    closed(session, alpha, TODAY, "100.00")  # +1 % of 10K
-    closed(session, big, TODAY + timedelta(minutes=5), "1000.00")  # +1 % of 100K
+    closed(session, alpha, TODAY, "-100.00")  # -1 % of 10K
+    closed(session, big, TODAY + timedelta(minutes=5), "3000.00")  # +3 % of 100K
 
     today = home(client)["kpis"]["today"]
 
-    assert (today["pct"], today["accounts_counted"]) == ("1.0000", 2)
-    assert today["series"][-1]["cum_pct"] == "1.0000"
+    # -1 + 3 = +2 % (not the average +1 %, not 2900 / 110000 = 2.6364 %)
+    assert today["pct"] == "2.0000"
+    assert [p["cum_pct"] for p in today["series"]] == ["0.0000", "-1.0000", "2.0000"]
 
 
-def test_open_total_pct_averages_the_accounts(
+def test_open_total_pct_sums_the_positions_of_every_account(
     client: TestClient, session: Session, data_dir: Path, alpha: Account
 ) -> None:
     big = add_account(session, "Big", 2, reference_balance=D("100000.00"))
@@ -832,7 +840,7 @@ def test_open_total_pct_averages_the_accounts(
     data = home(client)
 
     assert [p["pnl_pct"] for p in data["open_positions"]] == ["1.0000", "1.0000"]
-    assert data["open_totals"]["pnl_pct"] == "1.0000"  # not 1100 / 110000 by accident: both 1 %
+    assert data["open_totals"]["pnl_pct"] == "2.0000"  # 1 % + 1 %, not 1100 / 110000 = 1 %
 
 
 def test_drawdown_ignores_an_excluded_trade(

@@ -131,7 +131,7 @@ export type BiasScopeName = (typeof BIAS_SCOPES)[number]
 export interface EquityPoint {
   time: string
   cum_pnl: string
-  /** Running % (one account: of its size; all: average of the accounts); absent in older digests. */
+  /** Running % (sum of the trades' % of their own account); absent in older digests. */
   cum_pct?: string | null
 }
 
@@ -167,7 +167,7 @@ export interface DigestSnapshot {
   trade_ids: number[]
   /** M8-01; absent in snapshots generated before M8-01. */
   excluded?: ExcludedBlock
-  /** The accounts' P&L % (average of the accounts); absent in older snapshots (until «Оновити»). */
+  /** The accounts' P&L % (sum of the trades' %); absent in older snapshots (until «Оновити»). */
   account_pct?: AccountPctBlock
   /** M8-16; absent in snapshots generated before M8-16. */
   excursions?: ExcursionsBlock
@@ -184,17 +184,18 @@ export interface ExcursionsBlock {
   losers_reached_1r_share: string | null
 }
 
-/** The accounts' real P&L (excluded included) as the average of the per-account % (the «Головна»
+/** The accounts' real P&L (excluded included) as the sum of the trades' % (the «Головна»
  *  rule); null without a usable size. */
 export interface AccountPctBlock {
   accounts: number
-  equal_weighted: string | null
+  /** Absent in snapshots made before 2026-12-03 (until recomputed). */
+  sum_pct?: string | null
 }
 
 /** M8-01 «Виключені угоди» (shown in % and R only). */
 export interface ExcludedBlock {
   trades: number
-  /** account_net_pnl in % (average of the accounts, 4 dp); null without a size; absent in older snapshots. */
+  /** account_net_pnl in % (sum of the trades' %, 4 dp); null without a size; absent in older snapshots. */
   account_net_pnl_pct?: string | null
   items: ExcludedTradeItem[]
 }

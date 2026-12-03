@@ -13,10 +13,9 @@ Conventions (DECISIONS 2026-11-12):
 - No money in the ratios (PM 2026-12-01): profit factor = sum of positive R / |sum of negative
   R|; best / worst trade by R (no trade with R: by % of its own account); heatmap = sum of R.
 - R metrics only over trades with ``r_multiple``; ``r_n`` = trades used.
-- Percent = `app.domain.equal_weight` (owner rule 2026-12-01): per account of its own size;
-  several accounts: the equal-weighted average over the accounts with a counted trade in the
-  period (an M8-01 excluded trade = as if it did not happen, PM 2026-12-01); None when any of
-  them has no positive size.
+- Percent = `app.domain.pct_sum` (owner decision 2026-12-03): the sum of the trades' % of
+  their own account's size, any number of accounts (an M8-01 excluded trade = as if it did
+  not happen); None when a trade's account has no positive size.
 - Max drawdown = largest peak-to-trough fall of the running net P&L from 0 in
   (close_time, id) order; its percent is the same on the running combined percent.
 - Norm = mean and population SD of the per-period values; < 3 periods -> no norm.
@@ -37,7 +36,7 @@ from types import MappingProxyType
 from typing import Literal, get_args
 from zoneinfo import ZoneInfo
 
-from app.domain import equal_weight as ew
+from app.domain import pct_sum as ps
 from app.domain.sessions import DEFAULT_TZ, to_local
 
 ZERO = Decimal(0)
@@ -333,7 +332,7 @@ def _scored(
     by_r = [(t.r_multiple, t) for t in trades if t.r_multiple is not None]
     if by_r:
         return by_r
-    return [(pct, t) for t in trades if (pct := ew.own_pct(t, sizes)) is not None]
+    return [(pct, t) for t in trades if (pct := ps.trade_pct(t, sizes)) is not None]
 
 
 def _best(scored: Sequence[tuple[Decimal, DigestTrade]]) -> DigestTrade | None:
@@ -356,7 +355,6 @@ def compute_metrics(
     loss_rs = [t.r_multiple for t in with_r if t.r_multiple is not None and outcome(t) == "loss"]
     total_r = _total_r(with_r)
     net_pnl = sum((t.net_pnl for t in items), ZERO)
-    base = ew.traded_basis(account_sizes, items)
     scored = _scored(items, account_sizes)
     return DigestMetrics(
         trades=len(items),
@@ -365,7 +363,7 @@ def compute_metrics(
         breakeven=_count(items, "breakeven"),
         violations=sum(1 for t in items if t.violations),
         net_pnl=net_pnl,
-        net_pnl_pct=ew.total_exact(items, base),
+        net_pnl_pct=ps.total_exact(items, account_sizes) if items else None,
         total_r=total_r,
         r_n=len(with_r),
         win_rate=_win_rate(items),
@@ -374,7 +372,7 @@ def compute_metrics(
         expectancy_r=total_r / len(with_r) if with_r else None,
         profit_factor=_profit_factor(items),
         max_drawdown=_max_drawdown(items),
-        max_drawdown_pct=ew.max_drawdown_exact(items, base),
+        max_drawdown_pct=ps.max_drawdown_exact(items, account_sizes) if items else None,
         best_trade=_best(scored),
         worst_trade=_worst(scored),
     )
@@ -632,12 +630,11 @@ def _origin(start: date) -> datetime:
 
 
 def _curve(
-    origin: datetime, trades: Sequence[DigestTrade], base: ew.Basis | None
+    origin: datetime, trades: Sequence[DigestTrade], sizes: Mapping[int, Decimal]
 ) -> tuple[EquityPoint, ...]:
-    """``trades`` in chronological order; ``cum_pct`` on the given basis."""
-    pcts: list[Decimal | None] = (
-        [None] * (len(trades) + 1) if base is None else [*ew.cumulative_exact(trades, base)]
-    )
+    """``trades`` in chronological order; ``cum_pct`` = running sum of the trade %."""
+    exact = ps.cumulative_exact(trades, sizes)
+    pcts: list[Decimal | None] = [None] * (len(trades) + 1) if exact is None else [*exact]
     points = [EquityPoint(time=origin, cum_pnl=ZERO, cum_pct=pcts[0])]
     running = ZERO
     for t, pct in zip(trades, pcts[1:], strict=True):
@@ -651,15 +648,15 @@ def equity_curves(
     start: date,
     account_sizes: Mapping[int, Decimal],
 ) -> EquityCurves:
-    """Per account: percent of its own size; combined: the average of the per-account running
-    percents, same basis as ``net_pnl_pct``."""
+    """Per account: percent of its own size; combined: the running sum of every trade's %, the
+    same sum as ``net_pnl_pct``."""
     ordered = _chronological(trades)
     origin = _origin(start)
     by_account = {}
     for a in sorted({t.account_id for t in ordered}):
         own = [t for t in ordered if t.account_id == a]
-        by_account[a] = _curve(origin, own, ew.traded_basis(account_sizes, own))
-    combined = _curve(origin, ordered, ew.traded_basis(account_sizes, ordered))
+        by_account[a] = _curve(origin, own, account_sizes)
+    combined = _curve(origin, ordered, account_sizes)
     return EquityCurves(combined=combined, by_account=MappingProxyType(by_account))
 
 

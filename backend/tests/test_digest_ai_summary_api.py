@@ -399,8 +399,9 @@ def test_the_payload_has_no_money_at_all(
     assert [b["account_name"] for b in snapshot["by_account"]] == ["FN", "FN"]
     pcts = [b["metrics"]["net_pnl_pct"]["value"] for b in snapshot["by_account"]]
     assert pcts == ["-1.1111", "2.2222"]
-    assert snapshot["account_pct"] == {"accounts": 2, "equal_weighted": "0.5556"}
-    assert snapshot["combined"]["metrics"]["net_pnl_pct"]["value"] == "0.5556"
+    # -1.1111 + 2.2222 = 1.1111: the sum of the trade %, not the average 0.5556
+    assert snapshot["account_pct"] == {"accounts": 2, "sum_pct": "1.1111"}
+    assert snapshot["combined"]["metrics"]["net_pnl_pct"]["value"] == "1.1111"
     assert snapshot["combined"]["best_trade"]["pnl_pct"] == "2.2222"
     assert snapshot["combined"]["worst_trade"]["r_multiple"] == "-1.1000"
     texts = {t["pnl_pct"]: t for t in payload["trades"]}
@@ -478,9 +479,12 @@ def test_prompt_talks_in_percent_and_r_only() -> None:
     for required in (
         "Write results in percent and R only",
         "Never write an amount of money",
-        "середнє по рахунках",
+        "сума % угод",
+        "never an average",
         "[сума]",
     ):
         assert required in prompt
+    assert "середнє по рахунках" not in prompt
+    assert "equal_weighted" not in prompt
     assert "Name the currency" not in prompt
     assert "Money is in" not in prompt

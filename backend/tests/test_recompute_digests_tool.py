@@ -60,7 +60,38 @@ def test_a_snapshot_that_only_lacks_the_new_keys_is_not_changed(
     assert result == [(weekly["id"], False)]
     row = stored(session, weekly["id"])
     assert row.ai_summary_stale_at is None
-    assert row.metrics["pct_basis"] == "equal_weighted"
+    assert row.metrics["pct_basis"] == "pct_sum"
+
+
+def test_an_equal_weighted_snapshot_is_recomputed_and_both_percents_are_printed(
+    client: TestClient, session: Session, week: dict[str, object]
+) -> None:
+    """Owner 2026-12-03: a snapshot of the average rule gets the sum; the tool prints the old
+    and the new all-accounts % (the old «equal_weighted» line read as the «all trades» one)."""
+    weekly = create(client, "weekly", WEEK)
+    row = stored(session, weekly["id"])
+    metrics = dict(row.metrics)
+    combined = dict(metrics["combined"])
+    combined["metrics"] = {**combined["metrics"], "net_pnl_pct": {"value": "0.2500"}}
+    metrics.update(
+        combined=combined,
+        pct_basis="equal_weighted",
+        account_pct={"accounts": 1, "equal_weighted": "0.2500"},
+    )
+    row.metrics = metrics
+    session.commit()
+    out = io.StringIO()
+
+    result = run(session, apply=True, now=LATER, out=out, backup=lambda: Path("x.dump"))
+
+    assert result == [(weekly["id"], True)]
+    row = stored(session, weekly["id"])
+    assert row.metrics["pct_basis"] == "pct_sum"
+    # 10K account: +2 % - 1 % - 0.5 % = +0.5 %
+    assert row.metrics["account_pct"] == {"accounts": 1, "sum_pct": "0.5000"}
+    text = out.getvalue()
+    assert "% угод у статистиці 0.2500 → 0.5000" in text  # noqa: RUF001
+    assert "сума % угод (з виключеними) 0.2500 → 0.5000" in text
 
 
 def test_apply_recomputes_old_numbers_keeps_texts_and_marks_summary_stale(

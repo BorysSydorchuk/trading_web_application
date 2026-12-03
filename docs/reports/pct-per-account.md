@@ -1,5 +1,8 @@
 # % and R per account, AI summary without money, unread-digest badge (owner 2026-12-01)
 
+> Superseded 2026-12-03 (owner): «Усі рахунки» % is now the SUM of the trades' % (`app.domain.pct_sum`), not the average below. DECISIONS 2026-12-03.
+
+
 Branch `feat/pct-per-account` (worktree `../WEB_application-pct`). Owner tier M; handled with the
 tier L reviewers because it has a migration (`c5a9d2e7b314`) and % math.
 

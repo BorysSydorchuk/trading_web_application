@@ -20,8 +20,8 @@ Periods (Brussels calendar, kind is "weekly" | "monthly", anything else -> Value
 Metrics
 - ``compute_metrics(trades, account_sizes) -> DigestMetrics`` with fields: trades, wins, losses,
   breakeven, violations (distinct trades with any violation), net_pnl, net_pnl_pct (None when
-  there is no trade or a used account has no positive size; several accounts: the average of
-  the per-account percents, owner rule 2026-12-01), total_r, r_n (trades with R),
+  there is no trade or a used account has no positive size; otherwise the sum of every
+  trade's % of its own account, owner decision 2026-12-03), total_r, r_n (trades with R),
   win_rate, avg_win_r, avg_loss_r, expectancy_r, profit_factor, max_drawdown (>= 0 money),
   max_drawdown_pct (None like net_pnl_pct), best_trade, worst_trade (DigestTrade | None).
   Ratios are Decimal | None, percents are x100, nothing is rounded (rounding is the API edge).
@@ -275,11 +275,12 @@ def test_week_counts() -> None:
     assert m.violations == 4  # trades 2, 4, 6, 7 have any violation
 
 
-def test_week_money_and_percent_use_the_sum_of_account_sizes() -> None:
+def test_week_money_and_percent_is_the_sum_of_the_trade_percents() -> None:
     m = compute_metrics(week(), SIZES)
-    # 200 - 100 + 300 - 100 + 0 + 100 - 200 + 50 = 250; both accounts traded: base 20000
+    # 200 - 100 + 300 - 100 + 0 + 100 - 200 + 50 = 250
     assert m.net_pnl == D("250")
-    assert m.net_pnl_pct == D("1.25")  # 250 / 20000 * 100
+    # each trade of its own 10K account: 2 - 1 + 3 - 1 + 0 + 1 - 2 + 0.5 = 2.5 %
+    assert m.net_pnl_pct == D("2.5")
 
 
 def test_week_r_metrics_skip_the_trade_without_r_and_report_n() -> None:
@@ -313,7 +314,8 @@ def test_week_max_drawdown_money_and_percent() -> None:
     # running by (close, id): 200, 100, 400, 300, 300, 400, 200, 250
     # peak 400 -> trough 200 = 200 (earlier fall 400 -> 300 is only 100)
     assert m.max_drawdown == D("200")
-    assert m.max_drawdown_pct == D("1")  # 200 / 20000 * 100
+    # running % sum: 2, 1, 4, 3, 3, 4, 2, 2.5 -> peak 4 -> trough 2 = 2 %
+    assert m.max_drawdown_pct == D("2")
 
 
 def test_max_drawdown_is_zero_when_it_never_falls() -> None:
@@ -380,11 +382,11 @@ def test_trades_without_any_r_give_zero_total_and_no_r_ratios() -> None:
     assert m.win_rate == D("50")
 
 
-def test_percent_base_is_only_accounts_that_have_a_trade() -> None:
+def test_an_account_without_trades_adds_nothing_to_the_percent() -> None:
     sizes = {1: D("10000"), 2: D("40000")}
     m = compute_metrics([trade(1, "100"), trade(2, "-50")], sizes)  # account 1 only
-    assert m.net_pnl_pct == D("0.5")  # 50 / 10000 * 100
-    assert m.max_drawdown_pct == D("0.5")  # 50 / 10000 * 100
+    assert m.net_pnl_pct == D("0.5")  # 1 % - 0.5 % of the 10K account; the 40K adds nothing
+    assert m.max_drawdown_pct == D("0.5")  # running 1, 0.5
 
 
 def test_percent_is_none_when_a_used_account_has_no_size() -> None:
@@ -796,7 +798,7 @@ def test_results_are_frozen() -> None:
         replace(week()[0]).id = 5  # type: ignore[misc]
 
 
-# --- percent: the average of the accounts, never money over the summed sizes (2026-12-01) ----
+# --- percent: the sum of the trade %, never money over the summed sizes (2026-12-03) ----------
 
 SMALL_AND_BIG = {1: D("10000"), 2: D("100000")}
 
@@ -811,32 +813,33 @@ def _small_and_big() -> list[DigestTrade]:
     ]
 
 
-def test_aggregate_percent_is_the_average_not_the_allocation_weighted_value() -> None:
+def test_aggregate_percent_is_the_sum_not_the_allocation_weighted_value() -> None:
     m = compute_metrics(_small_and_big(), SMALL_AND_BIG)
     small = compute_metrics([t for t in _small_and_big() if t.account_id == 1], SMALL_AND_BIG)
     big = compute_metrics([t for t in _small_and_big() if t.account_id == 2], SMALL_AND_BIG)
 
     assert (small.net_pnl_pct, big.net_pnl_pct) == (D("-1"), D("6"))
-    assert m.net_pnl_pct == D("2.5")  # (-1 + 6) / 2, not 5900 / 110000 = 5.3636 %
+    assert m.net_pnl_pct == D("5")  # -1 + 6 (3 + 5 - 4 + 1), not 5900 / 110000 = 5.3636 %
     assert m.net_pnl == D("5900")  # money itself is unchanged
     assert m.total_r == D("5")  # plain sum of per-trade R
 
 
-def test_aggregate_drawdown_is_on_the_average_curve() -> None:
-    # average curve: 0, 1.5, 4, 2, 2.5 -> 2 %; the money curve would give 400 / 110000
-    assert compute_metrics(_small_and_big(), SMALL_AND_BIG).max_drawdown_pct == D("2")
+def test_aggregate_drawdown_is_on_the_running_sum() -> None:
+    # running sum: 0, 3, 8, 4, 5 -> 8 - 4 = 4 %; the money curve would give 400 / 110000
+    assert compute_metrics(_small_and_big(), SMALL_AND_BIG).max_drawdown_pct == D("4")
     small = [t for t in _small_and_big() if t.account_id == 1]
     assert compute_metrics(small, SMALL_AND_BIG).max_drawdown_pct == D("4")
 
 
-def test_equity_curve_of_all_accounts_is_the_average_of_the_account_curves() -> None:
+def test_equity_curve_of_all_accounts_is_the_running_sum_of_the_trade_percents() -> None:
     c = equity_curves(_small_and_big(), START, SMALL_AND_BIG)
-    assert [p.cum_pct for p in c.combined] == [D(x) for x in ("0", "1.5", "4", "2", "2.5")]
+    # +3 (10K), +5 (100K), -4 (10K), +1 (100K) -> 0, 3, 8, 4, 5
+    assert [p.cum_pct for p in c.combined] == [D(x) for x in ("0", "3", "8", "4", "5")]
     assert [p.cum_pct for p in c.by_account[1]] == [D(x) for x in ("0", "3", "-1")]
     assert [p.cum_pct for p in c.by_account[2]] == [D(x) for x in ("0", "5", "6")]
 
 
-def test_an_account_without_counted_trades_is_not_in_the_average() -> None:
+def test_an_account_without_counted_trades_adds_nothing_to_the_sum() -> None:
     own = [t for t in _small_and_big() if t.account_id == 1]
     m = compute_metrics(own, SMALL_AND_BIG)
     c = equity_curves(own, START, SMALL_AND_BIG)

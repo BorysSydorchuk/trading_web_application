@@ -88,7 +88,8 @@ class AccountLimitsOut(BaseModel):
 class CumPoint(BaseModel):
     time: UtcDatetime
     cum_pnl: Money
-    cum_pct: Pct | None  # equal-weighted (app.domain.equal_weight)
+    cum_pct: Pct | None  # running sum of the trade % (app.domain.pct_sum)
+    cum_r: Pct  # running sum of the trade R (a trade without R adds 0)
 
 
 class ValuePoint(BaseModel):
@@ -104,9 +105,9 @@ class PctPoint(BaseModel):
 class TodayKpi(BaseModel):
     pnl: Money
     pct: Pct | None
+    total_r: Pct | None  # sum of R of the trades with one
     trades: int
     series: list[CumPoint]
-    accounts_counted: int  # accounts in the equal-weighted pct (owner 2026-11-27)
 
 
 class RollingKpi(BaseModel):

@@ -14,7 +14,7 @@ from decimal import Decimal
 from typing import Any
 
 from app.domain import digest_metrics as dm
-from app.domain import equal_weight as ew
+from app.domain import pct_sum as ps
 from app.domain.digest_breakdowns import JournalSpec, journal_breakdowns
 from app.schemas.dashboard import money_str, pct_str
 
@@ -47,7 +47,7 @@ METRIC_ORDER: tuple[str, ...] = (
 # Snapshots with this mark have equal-weighted percents and R-based profit factor / best / worst
 # trade (owner rule 2026-12-01); older ones hold percents of the summed account sizes and
 # money-based ones (see ``without_legacy_pct``).
-PCT_BASIS = "equal_weighted"
+PCT_BASIS = "pct_sum"
 PCT_METRICS: tuple[str, ...] = ("net_pnl_pct", "max_drawdown_pct")
 _NO_NORM = dm.NormResult(value=None, norm_mean=None, norm_sd=None, deviation=None)
 
@@ -131,7 +131,7 @@ def _trade_ref(trade: dm.DigestTrade | None, sizes: Mapping[int, Decimal]) -> Js
     return {
         "trade_id": trade.id,
         "symbol": trade.symbol,
-        "pnl_pct": _ratio(ew.own_pct(trade, sizes)),
+        "pnl_pct": _ratio(ps.trade_pct(trade, sizes)),
         "r_multiple": _ratio(trade.r_multiple),
         "close_time": _utc(trade.close_time),
     }
@@ -262,13 +262,12 @@ def _account_trades(inp: SnapshotInput) -> list[dm.DigestTrade]:
 
 
 def _account_net_pnl_pct(inp: SnapshotInput) -> str | None:
-    trades = _account_trades(inp)
-    return _ratio(ew.total_exact(trades, ew.traded_basis(inp.sizes, trades)))
+    return _ratio(ps.total_exact(_account_trades(inp), inp.sizes))
 
 
 def _excluded(inp: SnapshotInput) -> Json:
     """«Виключені угоди»: strategy net P&L + excluded net P&L = the accounts' real P&L; its
-    percent is the equal-weighted one of «Головна»."""
+    percent is the sum of every trade's % (owner decision 2026-12-03)."""
     strategy = sum((t.net_pnl for t in inp.combined.period), Decimal(0))
     excluded = sum((e.trade.net_pnl for e in inp.excluded), Decimal(0))
     account_net_pnl = strategy + excluded
@@ -285,7 +284,7 @@ def _excluded(inp: SnapshotInput) -> Json:
                 "symbol": e.trade.symbol,
                 "close_time": _utc(e.trade.close_time),
                 "net_pnl": _money(e.trade.net_pnl),
-                "pnl_pct": _ratio(ew.own_pct(e.trade, inp.sizes)),
+                "pnl_pct": _ratio(ps.trade_pct(e.trade, inp.sizes)),
                 "r_multiple": _ratio(e.trade.r_multiple),
                 "reason": e.reason,
             }
@@ -295,12 +294,12 @@ def _excluded(inp: SnapshotInput) -> Json:
 
 
 def _account_pct(inp: SnapshotInput) -> Json:
-    """All accounts: the accounts' real P&L (excluded trades included) as the average of the
-    per-account percents («середнє по рахунках», as Home; owner rule 2026-12-01). The same
-    number as `excluded.account_net_pnl_pct`; the UI shows the line for two or more accounts."""
+    """All accounts: the accounts' real P&L (excluded trades included) as the sum of every
+    trade's % of its own account («Сума % угод», owner decision 2026-12-03). The same number as
+    `excluded.account_net_pnl_pct`; the UI shows the line for two or more accounts."""
     return {
         "accounts": len({t.account_id for t in _account_trades(inp)}),
-        "equal_weighted": _account_net_pnl_pct(inp),
+        "sum_pct": _account_net_pnl_pct(inp),
     }
 
 
@@ -381,13 +380,15 @@ def _without_money_ratios(block: Mapping[str, Any]) -> Json:
 
 
 def without_legacy_pct(metrics: Mapping[str, Any]) -> Json:
-    """A stored snapshot as it may be shown or sent to the AI: never a percent of the summed
-    account sizes. A snapshot without the ``PCT_BASIS`` mark loses the combined norm of the
-    percent metrics and (two or more accounts) the combined percents, until it is recomputed.
-    Per-account percents were always of the account's own size. The money-based profit factor,
-    best and worst trade are dropped from every block."""
+    """A stored snapshot as it may be shown or sent to the AI: only percents of the current
+    rule (``PCT_BASIS``, the sum of the trade %). An older snapshot (percents of the summed
+    sizes, or the equal-weighted average) loses the combined norm of the percent metrics and
+    (two or more accounts) the combined percents, until it is recomputed. Per-account percents
+    were always of the account's own size. Snapshots older than the R-based ratios also lose
+    the money-based profit factor, best and worst trade."""
     shown = dict(metrics)
-    if not shown or shown.get("pct_basis") == PCT_BASIS:
+    basis = shown.get("pct_basis")
+    if not shown or basis == PCT_BASIS:
         return shown
     several = _stored_accounts(metrics) > 1
     combined = _mapping(metrics.get("combined"))
@@ -396,15 +397,17 @@ def without_legacy_pct(metrics: Mapping[str, Any]) -> Json:
         if name in values:
             value = None if several else _mapping(values[name]).get("value")
             values[name] = {**_EMPTY_METRIC, "value": value}
+    money_ratios = basis is None  # R-based ratios came with the first mark
     if "combined" in shown:
-        shown["combined"] = _without_money_ratios({**combined, "metrics": values})
-    if "by_account" in shown:
+        block = {**combined, "metrics": values}
+        shown["combined"] = _without_money_ratios(block) if money_ratios else block
+    if "by_account" in shown and money_ratios:
         shown["by_account"] = [_without_money_ratios(b) for b in _rows(shown["by_account"])]
     if several and "excluded" in shown:
         shown["excluded"] = {**_mapping(shown["excluded"]), "account_net_pnl_pct": None}
     if "account_pct" in shown:
         kept = _mapping(shown["account_pct"]).items()
-        shown["account_pct"] = {k: v for k, v in kept if k != "size_weighted"}
+        shown["account_pct"] = {k: v for k, v in kept if k == "accounts"}
     return shown
 
 

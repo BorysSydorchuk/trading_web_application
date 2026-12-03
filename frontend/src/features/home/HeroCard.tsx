@@ -10,7 +10,8 @@ import { uk } from '@/i18n/uk'
 import { errorText } from '@/lib/errors'
 import { cn } from '@/lib/utils'
 import { HeroChart } from './HeroChart'
-import { kpiView, periodTitle, pnlView, type HeroMetric, type HeroView, type ValueTone } from './heroSeries'
+import { hasUnit, kpiView, periodTitle, pnlView, type HeroMetric, type HeroView, type ValueTone } from './heroSeries'
+import { HERO_UNITS, useHeroUnit, type HeroUnit } from './heroUnit'
 import type { HomeData } from './types'
 
 const t = uk.home.hero
@@ -27,6 +28,7 @@ const TOTAL_TONE: Record<ValueTone, string> = {
 }
 
 const RANGE_OPTIONS = RANGE_PRESETS.map((value) => ({ value, label: t.ranges[value] }))
+const UNIT_OPTIONS = HERO_UNITS.map((value) => ({ value, label: t.units[value] }))
 
 type ChartsQuery = ReturnType<typeof useHomeCharts>
 
@@ -98,7 +100,9 @@ function PnlBody({ charts, view }: { charts: ChartsQuery; view: HeroView }) {
 export function HeroCard({ metric, onBack, selection, onSelection, range, charts, home }: HeroCardProps) {
   const id = useId()
   const isPnl = metric === 'pnl'
-  const view = isPnl || !home ? pnlView(charts.data, periodTitle(selection, range), selection.preset) : kpiView(metric, home)
+  const [unit, setUnit] = useHeroUnit()
+  const view = isPnl || !home ? pnlView(charts.data, periodTitle(selection, range), selection.preset, unit) : kpiView(metric, home, unit)
+  const unitToggle = hasUnit(metric) ? <SegmentedControl<HeroUnit> label={t.unit} value={unit} options={UNIT_OPTIONS} onChange={setUnit} /> : null
   return (
     <Card variant="hero" aria-labelledby={`${id}-title`} className="col-span-2 rounded-[22px] px-[26px] pt-6 pb-4">
       <div className="flex flex-wrap items-start justify-between gap-4">
@@ -115,12 +119,15 @@ export function HeroCard({ metric, onBack, selection, onSelection, range, charts
         </div>
         {isPnl ? (
           <div className="flex flex-col items-end gap-1.5">
-            <SegmentedControl<RangePreset>
-              label={t.range}
-              value={selection.preset}
-              options={RANGE_OPTIONS}
-              onChange={(preset) => onSelection({ preset })}
-            />
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              {unitToggle}
+              <SegmentedControl<RangePreset>
+                label={t.range}
+                value={selection.preset}
+                options={RANGE_OPTIONS}
+                onChange={(preset) => onSelection({ preset })}
+              />
+            </div>
             {view.note && (
               <p data-testid="hero-data-from" className="num text-xs text-ink-muted">
                 {view.note}
@@ -128,13 +135,16 @@ export function HeroCard({ metric, onBack, selection, onSelection, range, charts
             )}
           </div>
         ) : (
-          <button
-            type="button"
-            onClick={onBack}
-            className="rounded-xl border border-line bg-surface/80 px-3.5 py-2 text-[13px] font-semibold text-lavender outline-none hover:bg-surface focus-visible:ring-[3px] focus-visible:ring-ring"
-          >
-            {t.back}
-          </button>
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            {unitToggle}
+            <button
+              type="button"
+              onClick={onBack}
+              className="rounded-xl border border-line bg-surface/80 px-3.5 py-2 text-[13px] font-semibold text-lavender outline-none hover:bg-surface focus-visible:ring-[3px] focus-visible:ring-ring"
+            >
+              {t.back}
+            </button>
+          </div>
         )}
       </div>
       {isPnl && selection.preset === 'custom' && (

@@ -128,10 +128,10 @@ Configured in `config/rules.yaml`, editable later in Settings:
 - entries only in london (08:00 to 11:00) or ny (13:00 to 16:00) sessions; entries in premarket or outside are violations
 - QM entry model not in NY session
 - no breakeven moves (detect SL moved to entry)
-All percentages (risk per trade, daily/weekly stops, trade risk % and P&L %, dashboard limits, digests) are % of the account size (see 6.8), not of the current or period-start balance (PM 2026-11-11). Violations auto-attached to the trade. Dashboard shows today's and this week's P&L vs these limits with a clear "СТОП на сьогодні" banner when hit.
+All percentages (risk per trade, daily/weekly stops, trade risk % and P&L %, dashboard limits, digests) are % of the account size (see 6.8), not of the current or period-start balance (PM 2026-11-11). Several accounts together (owner 2026-12-03: every trade is independent, no copy trades): the P&L % of any day, week, month or range is the SUM of each trade's % of its own account size, so days add up to the week; nothing is averaged across accounts; curves are the running sum and drawdowns are measured on it. Personal and firm limits stay per account. Violations auto-attached to the trade. Dashboard shows today's and this week's P&L vs these limits with a clear "СТОП на сьогодні" banner when hit.
 
 ### 6.10 Dashboard (home)
-Today: bias status for both sessions, P&L today/week vs limits, inbox count, open positions, sync status per account (last sync time, errors). Quick links to calculator and describe.
+Today: bias status for both sessions, P&L today/week vs limits, inbox count, open positions, sync status per account (last sync time, errors). Quick links to calculator and describe. The P&L hero chart (and the «Сьогодні» chart) has a «%» / «R» toggle (owner 2026-12-03): the running sum of the trades' % or of their R, remembered per browser, default «%».
 
 ### 6.11 Notion export (late milestone, optional)
 One-way push of complete trades and digests into existing Notion databases via an adapter. Rate-limited queue, retries, never blocks the app.

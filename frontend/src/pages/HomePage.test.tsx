@@ -771,18 +771,64 @@ describe('«Головна» shows percentages only (owner 2026-11-27)', () => {
     expect(within(screen.getByRole('article', { name: 'GER40' })).getByText('+0.6%')).toBeInTheDocument()
   })
 
-  it('«Усі рахунки»: the combined % says «середнє по рахунках» and the total R is the secondary value', async () => {
-    serveCharts({ ...homeCharts(), accounts_counted: 2, total_pct: '2.0000', total_r: '3.5000' })
+  it('«Усі рахунки»: the % is the sum of the trades (owner 2026-12-03), never «середнє»; R is the secondary value', async () => {
+    serveCharts({ ...homeCharts(), total_pct: '3.0200', total_r: '3.5000' })
     renderWithProviders(<HomePage />)
-    await screen.findByText('+2%', { selector: TOTAL })
-    expect(screen.getByText(h.hero.pnlSub(h.hero.totalR('+3.5R'), h.hero.average))).toBeInTheDocument()
+    await screen.findByText('+3%', { selector: TOTAL })
+    expect(screen.getByText(h.hero.totalOther('+3.5R'))).toBeInTheDocument()
+    expect(document.body.textContent ?? '').not.toMatch(/середнє по рахунках/)
+  })
+})
+
+describe('HomePage hero %/R toggle (owner 2026-12-03)', () => {
+  it('switches the P&L curve and the today chart to the sum of R, remembers it, and hides on non-P&L charts', async () => {
+    serveCharts()
+    const { user, unmount } = renderWithProviders(<HomePage />)
+    await screen.findByText('+7.4%', { selector: TOTAL })
+    const units = screen.getByRole('radiogroup', { name: h.hero.unit })
+    expect(within(units).getByRole('radio', { name: h.hero.units.pct })).toHaveAttribute('aria-checked', 'true')
+
+    await user.click(within(units).getByRole('radio', { name: h.hero.units.r }))
+    // 741 / 250 = 2.964R; the % moves to the secondary value
+    expect(screen.getByTestId('hero-total')).toHaveTextContent('+3R')
+    expect(screen.getByText(h.hero.totalOther('+7.4%'))).toBeInTheDocument()
+    expect(screen.getByRole('img', { name: new RegExp(`^${h.hero.chartLabel(h.hero.pnlTitle(''), '', '', '').split(':')[0]}`) })).toHaveAccessibleName(
+      expect.stringContaining('+3R'),
+    )
+    expect(window.localStorage.getItem('tj.home.heroUnit')).toBe('r')
+    // the range selector still works in R
+    await user.click(screen.getByRole('radio', { name: h.hero.ranges.week }))
+    expect(screen.getByRole('radio', { name: h.hero.ranges.week })).toHaveAttribute('aria-checked', 'true')
+
+    await user.click(screen.getByRole('button', { name: new RegExp(`^${h.kpis.today}`) }))
+    expect(screen.getByTestId('hero-total')).toHaveTextContent('+2.5R')
+    expect(screen.getByText(`${h.hero.trades(3)} · ${h.hero.totalOther('+2.1%')}`)).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: new RegExp(`^${h.kpis.winRate}`) }))
+    expect(screen.queryByRole('radiogroup', { name: h.hero.unit })).not.toBeInTheDocument()
+    expect(screen.getByTestId('hero-total')).toHaveTextContent('57%')
+    await user.click(screen.getByRole('button', { name: new RegExp(`^${h.kpis.maxLoss}`) }))
+    expect(screen.queryByRole('radiogroup', { name: h.hero.unit })).not.toBeInTheDocument()
+
+    unmount()
+    renderWithProviders(<HomePage />)
+    await screen.findByText('+3R', { selector: TOTAL })
+    expect(screen.getByRole('radio', { name: h.hero.units.r })).toHaveAttribute('aria-checked', 'true')
   })
 
-  it('one account: no «середнє по рахунках» note', async () => {
+  it('defaults to «%» and survives storage that throws', async () => {
+    const get = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+      throw new Error('denied')
+    })
+    const set = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('denied')
+    })
     serveCharts()
-    renderWithProviders(<HomePage />)
+    const { user } = renderWithProviders(<HomePage />)
     await screen.findByText('+7.4%', { selector: TOTAL })
-    expect(screen.queryByText(new RegExp(h.hero.average))).not.toBeInTheDocument()
-    expect(screen.getByText(h.hero.totalR('+3.2R'))).toBeInTheDocument()
+    await user.click(screen.getByRole('radio', { name: h.hero.units.r }))
+    expect(screen.getByTestId('hero-total')).toHaveTextContent('+3R')
+    get.mockRestore()
+    set.mockRestore()
   })
 })

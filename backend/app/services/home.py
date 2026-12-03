@@ -3,8 +3,8 @@
 Accounts: one (``account_id``, any non-archived account, else 404) or every active account.
 Limits and open P&L include M8-01 excluded trades (account money); the KPIs (today, drawdown,
 win rate, average R) use strategy trades only: an excluded trade is as if it did not happen
-(PM 2026-12-03). Percents use `app.domain.equal_weight` (one account: of its size; all: the
-average over the accounts with a counted trade in the period). Open positions are
+(PM 2026-12-03). Percents use `app.domain.pct_sum`: the sum of the trades' % of their own
+account's size, one account or all (owner decision 2026-12-03). Open positions are
 those of every active account whatever ``account_id`` is (live risk is never hidden), with
 live values from the worker's snapshot file (never fails the endpoint). The limit bars add
 the floating P&L (accounts.equity - balance) when the worker's balance sync is fresh; the
@@ -28,10 +28,10 @@ from app.config_files import ConfigError, get_rules
 from app.config_files.firms import FirmsConfig, get_firms_config
 from app.config_files.rules import WEEKDAYS as RULE_WEEKDAYS
 from app.config_files.rules import DecimalRule, RulesConfig
-from app.domain import equal_weight as ew
 from app.domain import firm_rules as fr
 from app.domain import home as dh
 from app.domain import home_charts as hc
+from app.domain import pct_sum as ps
 from app.domain.period_pnl import local_day, period_extremes, week_start
 from app.domain.sessions import find_window, to_local
 from app.errors import ApiError, config_error
@@ -384,13 +384,16 @@ def _alert_of(alert: schemas.FirmAlertOut | None) -> fr.FirmAlert | None:
 # --- KPIs ------------------------------------------------------------------------------------
 
 
-def _counted(
-    accounts: Sequence[Account], trades: Sequence[hc.ChartTrade], one: bool
-) -> tuple[list[int], ew.Basis | None]:
-    """Counted account ids and their percent basis: the one account, or those with a trade
-    in ``trades`` (counted trades only, see ``hc.counted``)."""
-    ids = [accounts[0].id] if one and accounts else sorted({t.account_id for t in trades})
-    return ids, ew.basis({a.id: a.reference_balance for a in accounts}, ids)
+def _sizes(accounts: Sequence[Account]) -> dict[int, Decimal | None]:
+    return {a.id: a.reference_balance for a in accounts}
+
+
+def _known(accounts: Sequence[Account], one: bool, trades: Sequence[hc.ChartTrade]) -> bool:
+    """A percent can be given: the one selected account has a size (even without trades);
+    for all accounts, with no trade, every account has one (a flat 0 % line)."""
+    if one and accounts:
+        return ps.usable(accounts[0].reference_balance)
+    return bool(trades) or all(ps.usable(a.reference_balance) for a in accounts)
 
 
 def _today(
@@ -399,16 +402,20 @@ def _today(
     midnight = period.midnight(period.today)
     today = [t for t in hc.counted(trades) if t.close_time >= midnight]
     pnl = sum((t.net_pnl for t in today), Decimal(0))
-    counted, base = _counted(accounts, today, one)
-    cum = ew.cumulative(today, base)
+    cum = (
+        ps.cumulative(today, _sizes(accounts))
+        if _known(accounts, one, today)
+        else [None] * (len(today) + 1)
+    )
+    cum_r = ps.cumulative_r(today)
     return schemas.TodayKpi(
         pnl=pnl,
         pct=cum[-1],
+        total_r=ps.total_r(today),
         trades=len(today),
-        accounts_counted=len(counted),
         series=[
-            schemas.CumPoint(time=p.time, cum_pnl=p.cum_pnl, cum_pct=pct)
-            for p, pct in zip(hc.equity(today, period.today), cum, strict=True)
+            schemas.CumPoint(time=p.time, cum_pnl=p.cum_pnl, cum_pct=pct, cum_r=r)
+            for p, pct, r in zip(hc.equity(today, period.today), cum, cum_r, strict=True)
         ],
     )
 
@@ -447,14 +454,14 @@ def _drawdown(
 ) -> schemas.DrawdownKpi:
     since = period.midnight(period.month)
     month = [t for t in hc.counted(trades) if t.close_time >= since]
-    ids, base = _counted(accounts, month, one)
-    if not ids:  # no trade this month: a flat 0 % line when every account has a size
-        sizes = {a.id: a.reference_balance for a in accounts}
-        base = ew.basis(sizes, list(sizes)) if sizes else None
     limit = rules.account_limits.max_drawdown_pct if rules.account_limits is not None else None
-    if base is None:
+    points = (
+        dh.drawdown(month, period.month, _sizes(accounts))
+        if accounts and _known(accounts, one, month)
+        else None
+    )
+    if points is None:
         return schemas.DrawdownKpi(pct=None, limit_pct=limit, series=[])
-    points = dh.drawdown(month, period.month, base)
     return schemas.DrawdownKpi(
         pct=points[-1].pct,
         limit_pct=limit,
@@ -550,15 +557,13 @@ def _current_snapshot_accounts(db: Session, path: Path, account_ids: set[int]) -
 def _open_pnl_pct(
     positions: Sequence[schemas.OpenPositionOut], sizes: Mapping[int, Decimal | None]
 ) -> Decimal | None:
-    """Equal-weighted open P&L %: per account the sum of its positions over its size, then
-    the average over the accounts with an open position (any unknown P&L -> None)."""
-    by_account: dict[int, Decimal | None] = {}
-    for p in positions:
-        if p.pnl is None:
-            return None
-        known = by_account.get(p.account_id) or Decimal(0)
-        by_account[p.account_id] = known + p.pnl
-    return ew.average(by_account, sizes)
+    """Open P&L %: the sum of each position's P&L in % of its own account's size (owner
+    decision 2026-12-03); None without positions or when any P&L or size is unknown."""
+    if not positions:
+        return None
+    return ps.sum_pcts(
+        None if p.pnl is None else ps.money_pct(p.pnl, sizes.get(p.account_id)) for p in positions
+    )
 
 
 def _open_totals(

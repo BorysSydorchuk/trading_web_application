@@ -347,8 +347,10 @@ def test_fixture_week_matches_the_hand_calculation(
     assert m["expectancy_r"]["value"] == "0.6000"  # 3 / 5
     assert m["profit_factor"]["value"] == "2.5000"  # (2+3) R / (1+1) R
     assert m["max_drawdown"]["value"] == "100.00"
-    assert m["net_pnl_pct"]["value"] == "1.5000"  # (2 % + 1 %) / 2, not 400 / 30 000
-    assert m["max_drawdown_pct"]["value"] == "0.5000"  # average curve: 1 -> 0.5 %
+    # trade %: t1 +2, t2 -1, t3 +1.5, t4 -0.5, t5 0, t6 +1 = 3 %; not 400 / 30 000 = 1.3333 %
+    assert m["net_pnl_pct"]["value"] == "3.0000"
+    # running sum 2, 1, 2.5, 2, 2, 3: the deepest fall is 2 -> 1
+    assert m["max_drawdown_pct"]["value"] == "1.0000"
 
 
 def test_best_and_worst_trade_in_the_combined_block(
@@ -843,7 +845,7 @@ def test_list_is_newest_first_filtered_by_kind_with_summary_numbers(
         "id", "kind", "period_start", "period_end", "generated_at", "trades", "net_pnl",
         "net_pnl_pct", "total_r", "win_rate", "reviewed", "reviewed_at", "unviewed",
     }  # fmt: skip
-    assert (item["trades"], item["net_pnl"], item["net_pnl_pct"]) == (6, "400.00", "1.5000")
+    assert (item["trades"], item["net_pnl"], item["net_pnl_pct"]) == (6, "400.00", "3.0000")
     assert (item["total_r"], item["win_rate"], item["reviewed"]) == ("3.0000", "50.0000", False)
 
 
@@ -1270,14 +1272,14 @@ def test_small_r_trade_counts_as_breakeven_in_the_digest(
     assert m["avg_loss_r"]["value"] is None
 
 
-def test_all_accounts_digest_has_only_the_average_percent(
+def test_all_accounts_digest_has_only_the_sum_percent(
     client: TestClient, fixture_week: dict[str, Trade]
 ) -> None:
-    """PM 2026-11-27: Alpha 10 000 +200 (+2 %), Beta 20 000 +200 (+1 %)."""
+    """Owner 2026-12-03: Alpha 10 000 +200 (+2 %), Beta 20 000 +200 (+1 %)."""
     line = digest(client)["metrics"]["account_pct"]
     assert line == {
         "accounts": 2,
-        "equal_weighted": "1.5000",  # (2 + 1) / 2: «середнє по рахунках», not 400 / 30 000
+        "sum_pct": "3.0000",  # 2 + 1: «сума % угод», not the average 1.5, not 400 / 30 000
     }
 
 
@@ -1285,7 +1287,7 @@ def test_one_account_digest_percent_is_its_own(client: TestClient, session: Sess
     alpha, _ = accounts(session)
     closed(session, alpha, datetime(2026, 11, 10, 10, tzinfo=UTC), "150.00", "1.5")
     line = digest(client)["metrics"]["account_pct"]
-    assert line == {"accounts": 1, "equal_weighted": "1.5000"}
+    assert line == {"accounts": 1, "sum_pct": "1.5000"}  # 150 / 10 000
 
 
 def test_an_account_whose_only_trade_is_excluded_still_counts(
@@ -1299,7 +1301,7 @@ def test_an_account_whose_only_trade_is_excluded_still_counts(
 
     line = digest(client)["metrics"]["account_pct"]
 
-    assert line == {"accounts": 2, "equal_weighted": "1.5000"}
+    assert line == {"accounts": 2, "sum_pct": "3.0000"}  # +1 % + the excluded +2 %
 
 
 def test_a_counted_account_without_a_size_gives_no_percent(
@@ -1312,13 +1314,13 @@ def test_a_counted_account_without_a_size_gives_no_percent(
 
     line = digest(client)["metrics"]["account_pct"]
 
-    assert line == {"accounts": 2, "equal_weighted": None}
+    assert line == {"accounts": 2, "sum_pct": None}
 
 
-def test_equal_weighted_matches_the_home_charts_total_for_the_same_week(
+def test_sum_pct_matches_the_home_charts_total_for_the_same_week(
     client: TestClient, fixture_week: dict[str, Trade]
 ) -> None:
     line = digest(client)["metrics"]["account_pct"]
     home = client.get("/api/dashboard/charts", params={"from": WEEK, "to": "2026-11-15"})
     assert home.status_code == 200, home.text
-    assert line["equal_weighted"] == home.json()["total_pct"] == "1.5000"
+    assert line["sum_pct"] == home.json()["total_pct"] == "3.0000"

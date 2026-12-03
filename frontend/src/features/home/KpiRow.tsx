@@ -44,11 +44,10 @@ function items(kpis: HomeKpis): KpiItem[] {
     {
       metric: 'today',
       label: t.today,
-      // «Головна» is % only (owner 2026-11-27): equal-weighted over the accounts that traded today.
+      // «Головна» is % only (owner 2026-11-27): the sum of today's trade % (owner 2026-12-03).
       value: formatPct(kpis.today.pct, 'overview', { signed: true }),
       tone: todayTone,
       series: numbers(kpis.today.series.flatMap((p) => (p.cum_pct === null ? [] : [p.cum_pct]))),
-      caption: kpis.today.accounts_counted > 1 ? uk.home.hero.average : undefined,
     },
     { metric: 'win_rate', label: t.winRate, value: formatPct(kpis.win_rate.value, 'overview'), tone: 'accent', series: numbers(kpis.win_rate.series.map((p) => p.value)) },
     { metric: 'avg_r', label: t.avgR, value: formatR(kpis.avg_r.value, 'overview'), tone: 'accent', series: numbers(kpis.avg_r.series.map((p) => p.value)) },
