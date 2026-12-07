@@ -5,8 +5,9 @@ from __future__ import annotations
 import logging
 from dataclasses import replace
 from datetime import date, datetime
+from typing import Any
 
-from fastapi import APIRouter, Depends, Response, status
+from fastapi import APIRouter, Depends, Query, Response, status
 from sqlalchemy.orm import Session
 
 from app.api.ai import (
@@ -23,8 +24,11 @@ from app.db import get_db
 from app.errors import ApiError
 from app.schemas import ai as schemas_ai
 from app.schemas import digests as schemas
+from app.services import digest_insights as insights_service
+from app.services import digest_review as review_service
 from app.services import digests as service
 from app.services.ai.client import ModelClient
+from app.services.ai.digest_review import review_digest
 from app.services.ai.digest_summary import summarise_digest
 from app.services.ai.extraction import ExtractionFailed
 from app.services.ai.key_status import KeyStatusTracker
@@ -133,3 +137,49 @@ def create_ai_summary(
     except ExtractionFailed as exc:
         raise ai_call_error(exc, key_tracker) from None
     return service.store_ai_summary(db, digest_id, outcome.text)
+
+
+@router.get("/{digest_id}/insights")
+def get_insights(
+    digest_id: int,
+    account_id: int | None = Query(default=None),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Deterministic findings (owner 2026-12-07), computed from the current trades; no AI."""
+    return insights_service.insights(db, digest_id, account_id)
+
+
+@router.post("/{digest_id}/ai-review", response_model=schemas.DigestOut)
+def create_ai_review(
+    digest_id: int,
+    body: schemas_ai.AiSummaryInput | None = None,
+    db: Session = Depends(get_db),
+    client: ModelClient | None = Depends(get_model_client),
+    usage_log: UsageLog = Depends(get_usage_log),
+    key_tracker: KeyStatusTracker = Depends(get_key_tracker),
+    now: datetime = Depends(utc_now),
+) -> schemas.DigestOut:
+    """Structured AI review on all accounts (docs/api.md «Digest AI review»).
+
+    Order: 404 → 409 no_trades → 422 unknown model → 503 ai_not_configured → AI call
+    (502 ai_error leaves the stored review unchanged). A grounding failure is stored as
+    ``failed_grounding`` (200), never retried.
+    """
+    inp = review_service.review_input(db, digest_id)
+    db.rollback()  # no transaction stays open during the (slow) AI call
+    if not review_service.has_trades(inp.payload):
+        raise ApiError(409, "no_trades", "The period has no trades to review", {"id": digest_id})
+    requested = body.model if body is not None else None
+    model = resolve("digest_summary", requested, get_settings(), get_ai_models)
+    if client is None:
+        logger.warning("AI digest review %s: ANTHROPIC_API_KEY is not set", digest_id)
+        raise ApiError(503, "ai_not_configured", "ANTHROPIC_API_KEY is not set")
+    settings = one_off_settings(replace(extraction_settings(), primary_model=model), requested)
+    try:
+        outcome = review_digest(
+            inp.payload, inp.raw_keys, client=client, settings=settings, usage_log=usage_log
+        )
+    except ExtractionFailed as exc:
+        raise ai_call_error(exc, key_tracker) from None
+    review = review_service.review_json(outcome, inp.findings, now)
+    return service.store_ai_review(db, digest_id, review)

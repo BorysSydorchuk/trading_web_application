@@ -340,6 +340,7 @@ def _out(db: Session, digest: Digest) -> schemas.DigestOut:
         ai_summary=digest.ai_summary,
         ai_summary_stale_at=digest.ai_summary_stale_at,
         ai_summary_has_money=has_money(digest.ai_summary),
+        ai_review=digest.ai_review,
         reviewed=_is_reviewed(digest.what_worked, digest.what_to_fix, digest.focus_next),
         reviewed_at=digest.reviewed_at,
         viewed_at=digest.viewed_at,
@@ -417,7 +418,7 @@ def _recompute(db: Session, digest: Digest, now: datetime) -> bool:
     kind: dm.PeriodKind = "weekly" if digest.kind == "weekly" else "monthly"
     metrics = _snapshot(db, kind, digest.period_start, digest.period_end)
     changed = shown_numbers(metrics) != shown_numbers(digest.metrics)
-    if digest.ai_summary and changed:
+    if (digest.ai_summary or digest.ai_review) and changed:
         digest.ai_summary_stale_at = now
     digest.metrics = metrics
     digest.generated_at = now
@@ -549,6 +550,15 @@ def ai_summary_input(db: Session, digest_id: int) -> SummaryInput:
         snapshot=metrics,
         trades=[TradeTexts(*row) for row in rows],
     )
+
+
+def store_ai_review(db: Session, digest_id: int, review: dict[str, Any]) -> schemas.DigestOut:
+    """Save the structured AI review (owner 2026-12-07); clears the stale mark; 404 if deleted."""
+    digest = _get_or_404(db, digest_id)
+    digest.ai_review = review
+    digest.ai_summary_stale_at = None
+    db.commit()
+    return _out(db, digest)
 
 
 def store_ai_summary(db: Session, digest_id: int, summary: str) -> schemas.DigestOut:

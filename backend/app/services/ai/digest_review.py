@@ -1,0 +1,383 @@
+# ruff: noqa: RUF001 - Ukrainian labels
+"""Digest AI review (owner 2026-12-07; docs/api.md «Digest AI review»).
+
+The backend's findings (`app.services.digest_insights`) go to the model with Ukrainian labels
+only; the model picks, interprets and writes a structured answer (pydantic
+``DigestReviewAnswer``). One extra call only when the answer does not fit the schema. Then a
+grounding check: every number must occur in the input, every claim needs evidence ids from
+the input, the discipline count and the focus verdict must equal the backend's, and no raw
+key may appear. A failed check is kept as ``failed_grounding`` (no retry).
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import re
+import time
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from decimal import Decimal, InvalidOperation
+from typing import Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
+
+from app.domain.extraction import InvalidAnswer
+from app.domain.money_text import redact_money_and_sizes
+from app.services.ai.client import ModelClient
+from app.services.ai.extraction import (
+    CallSpec,
+    ExtractionFailed,
+    ExtractionSettings,
+    UsageSummary,
+    call_model,
+    usage_summary,
+)
+from app.services.ai.prompt import load_prompt
+from app.services.ai.usage_log import UsageLog
+
+logger = logging.getLogger(__name__)
+
+PURPOSE = "digest_review"
+PROMPT_FILE = "digest_review.md"
+MAX_TEXT = 400
+MAX_JOURNAL_CHARS = 2000
+TRUNCATED = " […]"
+NUMBER_TOLERANCE = Decimal("0.05")
+_NUMBER = re.compile(r"\d+(?:[.,]\d+)?")
+type Json = dict[str, Any]
+
+
+# --- answer ----------------------------------------------------------------------------------
+
+
+class _Strict(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class Claim(_Strict):
+    claim: str = Field(min_length=1, max_length=MAX_TEXT)
+    evidence_trade_ids: list[int] = Field(min_length=1, max_length=50)
+    numbers: list[str] = Field(default_factory=list, max_length=8)
+
+
+class DisciplineAnswer(_Strict):
+    violations_count: int = Field(ge=0)
+    r_cost: str | None = None
+    top_violation: str | None = Field(default=None, max_length=MAX_TEXT)
+
+
+class FocusReviewAnswer(_Strict):
+    focus: str = Field(min_length=1, max_length=MAX_TEXT)
+    measured_result: str = Field(min_length=1, max_length=MAX_TEXT)
+    verdict: Literal["покращилось", "без змін", "гірше"]
+
+
+class NextFocusAnswer(_Strict):
+    finding_id: str = Field(min_length=1, max_length=10)
+    rule: str = Field(min_length=1, max_length=MAX_TEXT)
+    metric: str = Field(min_length=1, max_length=MAX_TEXT)
+
+
+class DigestReviewAnswer(_Strict):
+    headline: str = Field(min_length=1, max_length=MAX_TEXT)
+    worked: list[Claim] = Field(max_length=3)
+    cost_me: list[Claim] = Field(max_length=3)
+    discipline: DisciplineAnswer
+    emotions: list[Claim] = Field(max_length=2)
+    last_focus_review: FocusReviewAnswer | None
+    next_focus: NextFocusAnswer | None
+    data_warnings: list[str] = Field(max_length=5)
+
+
+def _obj(props: Json, required: Sequence[str] | None = None) -> Json:
+    return {
+        "type": "object",
+        "properties": props,
+        "required": list(required if required is not None else props),
+        "additionalProperties": False,
+    }
+
+
+def _nullable(schema: Json) -> Json:
+    return {"anyOf": [schema, {"type": "null"}]}
+
+
+_STR = {"type": "string"}
+_CLAIM = _obj(
+    {
+        "claim": _STR,
+        "evidence_trade_ids": {"type": "array", "items": {"type": "integer"}},
+        "numbers": {"type": "array", "items": _STR},
+    }
+)
+REVIEW_SCHEMA: Json = _obj(
+    {
+        "headline": _STR,
+        "worked": {"type": "array", "items": _CLAIM},
+        "cost_me": {"type": "array", "items": _CLAIM},
+        "discipline": _obj(
+            {
+                "violations_count": {"type": "integer"},
+                "r_cost": _nullable(_STR),
+                "top_violation": _nullable(_STR),
+            }
+        ),
+        "emotions": {"type": "array", "items": _CLAIM},
+        "last_focus_review": _nullable(
+            _obj(
+                {
+                    "focus": _STR,
+                    "measured_result": _STR,
+                    "verdict": {"type": "string", "enum": ["покращилось", "без змін", "гірше"]},
+                }
+            )
+        ),
+        "next_focus": _nullable(_obj({"finding_id": _STR, "rule": _STR, "metric": _STR})),
+        "data_warnings": {"type": "array", "items": _STR},
+    }
+)
+
+
+def parse_answer(answer: Mapping[str, Any]) -> DigestReviewAnswer:
+    """Schema guard (InvalidAnswer → one more call by `review_digest`)."""
+    try:
+        return DigestReviewAnswer.model_validate(answer)
+    except ValidationError as exc:
+        raise InvalidAnswer(
+            f"review does not match the schema: {exc.error_count()} errors"
+        ) from None
+
+
+# --- payload ---------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class JournalTexts:
+    id: int
+    symbol: str
+    r: str | None
+    pct: str | None
+    mistakes: str | None
+    lesson: str | None
+    raw_text: str | None
+
+
+def _clip(text: str) -> str:
+    return text if len(text) <= MAX_JOURNAL_CHARS else text[:MAX_JOURNAL_CHARS].rstrip() + TRUNCATED
+
+
+def _journal(t: JournalTexts) -> Json | None:
+    texts = {
+        name: _clip(redact_money_and_sizes(value.strip()))
+        for name in ("mistakes", "lesson", "raw_text")
+        if (value := getattr(t, name)) and value.strip()
+    }
+    if not texts:
+        return None
+    return {"id": t.id, "symbol": t.symbol, "r": t.r, "pct": t.pct, **texts}
+
+
+_FINDING_FIELDS = (
+    "id", "kind", "dimension_label", "key_label", "title", "trades", "r_n", "win_rate",
+    "sum_r", "avg_r", "sum_pct", "impact_r", "small", "pooled", "scope_label", "streak",
+    "evidence_trade_ids", "focusable",
+)  # fmt: skip
+
+
+def build_payload(
+    insights: Mapping[str, Any], rules: Sequence[str], journals: Iterable[JournalTexts]
+) -> Json:
+    """The model's whole input: no snapshot, no keys, no money."""
+    texts = [j for j in (_journal(t) for t in journals) if j is not None]
+    return {
+        "period": {"kind": insights["kind"], "label": insights["period_label"]},
+        "scope": insights["scope"]["label"],
+        "totals": insights["totals"],
+        "findings": [{k: f[k] for k in _FINDING_FIELDS} for f in insights["findings"]],
+        "discipline": insights["discipline"],
+        "execution": insights["execution"],
+        "bias": insights["bias"],
+        "trend": insights["trend"],
+        "weeks": insights["weeks"],
+        "previous_focus": insights["previous_focus"],
+        "data_warnings": insights["data_warnings"],
+        "rules": list(rules),
+        "trades": texts,
+    }
+
+
+def evidence_ids(payload: Mapping[str, Any]) -> set[int]:
+    ids: set[int] = set()
+    for f in payload["findings"]:
+        ids.update(f["evidence_trade_ids"])
+    for row in payload["discipline"]["by_type"]:
+        ids.update(row["evidence_trade_ids"])
+    focus = payload.get("previous_focus")
+    if focus:
+        ids.update(focus["measured_trade_ids"])
+    return ids
+
+
+# --- grounding -------------------------------------------------------------------------------
+
+
+def _numbers(text: str) -> list[Decimal]:
+    out = []
+    for match in _NUMBER.findall(text):
+        try:
+            out.append(Decimal(match.replace(",", ".")))
+        except InvalidOperation:  # pragma: no cover - the pattern only matches numbers
+            continue
+    return out
+
+
+def _texts(answer: DigestReviewAnswer) -> list[str]:
+    texts = [answer.headline, *answer.data_warnings]
+    for claim in (*answer.worked, *answer.cost_me, *answer.emotions):
+        texts.extend([claim.claim, *claim.numbers])
+    d = answer.discipline
+    texts.extend(t for t in (d.r_cost, d.top_violation) if t)
+    if answer.last_focus_review:
+        texts.extend([answer.last_focus_review.focus, answer.last_focus_review.measured_result])
+    if answer.next_focus:
+        texts.extend([answer.next_focus.rule, answer.next_focus.metric])
+    return texts
+
+
+def _grounded(value: Decimal, allowed: Sequence[Decimal]) -> bool:
+    return any(abs(value - a) <= NUMBER_TOLERANCE for a in allowed)
+
+
+def _number_problems(texts: Iterable[str], payload_text: str) -> list[str]:
+    allowed = sorted(set(_numbers(payload_text)))
+    bad = sorted({str(n) for t in texts for n in _numbers(t) if not _grounded(n, allowed)})
+    return [f"число не з вхідних даних: {n}" for n in bad]
+
+
+def _evidence_problems(answer: DigestReviewAnswer, payload: Mapping[str, Any]) -> list[str]:
+    known = evidence_ids(payload)
+    problems = []
+    for claim in (*answer.worked, *answer.cost_me, *answer.emotions):
+        unknown = sorted(set(claim.evidence_trade_ids) - known)
+        if unknown:
+            problems.append(f"угоди без підстави у вхідних даних: {unknown}")
+    emotion_ids: set[int] = set()
+    for f in payload["findings"]:
+        if f["kind"] == "emotion" and not f["small"]:
+            emotion_ids.update(f["evidence_trade_ids"])
+    for claim in answer.emotions:
+        if not set(claim.evidence_trade_ids) <= emotion_ids:
+            problems.append("емоційний патерн без знахідки з n ≥ 5")
+    return problems
+
+
+def _backend_problems(answer: DigestReviewAnswer, payload: Mapping[str, Any]) -> list[str]:
+    problems = []
+    if answer.discipline.violations_count != payload["discipline"]["violations_count"]:
+        problems.append("кількість порушень не збігається з розрахунком")
+    focus = payload.get("previous_focus")
+    review = answer.last_focus_review
+    if focus is None and review is not None:
+        problems.append("оцінка фокусу без попереднього фокусу")
+    if focus is not None and (review is None or review.verdict != focus["verdict"]):
+        problems.append("оцінка попереднього фокусу не збігається з розрахунком")
+    if answer.next_focus is not None:
+        focusable = {f["id"] for f in payload["findings"] if f["focusable"]}
+        if answer.next_focus.finding_id not in focusable:
+            problems.append("наступний фокус не спирається на знахідку")
+    return problems
+
+
+def _raw_key_problems(texts: Iterable[str], raw_keys: Iterable[str]) -> list[str]:
+    joined = "\n".join(texts)
+    found = sorted(
+        k for k in set(raw_keys) if re.search(rf"(?<![\w]){re.escape(k)}(?![\w])", joined)
+    )
+    return [f"сирий ключ у тексті: {k}" for k in found]
+
+
+def grounding_problems(
+    answer: DigestReviewAnswer, payload: Mapping[str, Any], raw_keys: Iterable[str]
+) -> list[str]:
+    texts = _texts(answer)
+    payload_text = json.dumps(payload, ensure_ascii=False)
+    return [
+        *_number_problems(texts, payload_text),
+        *_evidence_problems(answer, payload),
+        *_backend_problems(answer, payload),
+        *_raw_key_problems(texts, raw_keys),
+    ]
+
+
+def _strings(value: Any) -> Iterator[str]:
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, Mapping):
+        for item in value.values():
+            yield from _strings(item)
+    elif isinstance(value, list | tuple):
+        for item in value:
+            yield from _strings(item)
+
+
+def raw_keys_in(payload: Any, raw_keys: Iterable[str]) -> list[str]:
+    """Raw keys among the input's text values (field names are structure, not text)."""
+    return _raw_key_problems(list(_strings(payload)), raw_keys)
+
+
+# --- call ------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class ReviewOutcome:
+    status: Literal["ok", "failed_grounding"]
+    answer: DigestReviewAnswer
+    problems: list[str]
+    usage: UsageSummary
+    model: str
+
+
+def _utc_now() -> datetime:
+    return datetime.now(UTC)
+
+
+def review_digest(
+    payload: Mapping[str, Any],
+    raw_keys: Iterable[str],
+    *,
+    client: ModelClient,
+    settings: ExtractionSettings,
+    usage_log: UsageLog,
+    clock: Callable[[], float] = time.monotonic,
+    now: Callable[[], datetime] = _utc_now,
+) -> ReviewOutcome:
+    """One call (+ one more only on a schema failure). Raises ExtractionFailed / PromptError."""
+    spec = CallSpec(
+        system=load_prompt(PROMPT_FILE).strip() + "\n",
+        schema=REVIEW_SCHEMA,
+        text=json.dumps(payload, ensure_ascii=False, indent=1),
+        convert=parse_answer,
+        purpose=PURPOSE,
+    )
+    kwargs = {
+        "client": client,
+        "settings": settings,
+        "usage_log": usage_log,
+        "clock": clock,
+        "now": now,
+    }
+    try:
+        call = call_model(spec, **kwargs)  # type: ignore[arg-type]
+    except ExtractionFailed as exc:
+        if exc.kind != "invalid_output":
+            raise
+        logger.warning("AI digest review: answer did not fit the schema, one more call")
+        call = call_model(spec, **kwargs)  # type: ignore[arg-type]
+    answer: DigestReviewAnswer = call.output
+    problems = grounding_problems(answer, payload, raw_keys)
+    status: Literal["ok", "failed_grounding"] = "failed_grounding" if problems else "ok"
+    if problems:
+        logger.warning("AI digest review failed the grounding check: %s", "; ".join(problems))
+    return ReviewOutcome(status, answer, problems, usage_summary(call, clock), call.reply.model)
