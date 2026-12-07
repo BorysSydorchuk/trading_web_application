@@ -14,3 +14,9 @@
 | 5 | | | | | |
 
 Days without a blocker: 0/5.
+
+## Feature checks on real data
+
+| Date | Check | Result |
+|---|---|---|
+| 2026-12-07 | Unread-digest badge (first weekly digest 30.11-06.12) | PASS: pill «1» and dot in the menu; cleared after opening; still cleared after reload |
