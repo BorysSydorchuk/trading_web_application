@@ -5,6 +5,7 @@
  */
 import { http, HttpResponse, type RequestHandler } from 'msw'
 import { setupServer } from 'msw/node'
+import { fixtureInsights } from '@/features/digests/review.fixture'
 
 /**
  * Initial handlers (kept by resetHandlers): M8-13 AI model list. Empty, so the model picker
@@ -27,6 +28,8 @@ const DEFAULTS: RequestHandler[] = [
   }),
   // Sidebar badge «Дайджести»: nothing new unless a test mocks its own count.
   http.get('/api/digests/unviewed', () => HttpResponse.json({ count: 0 })),
+  // Digest «Усі знахідки» (owner 2026-12-07): no findings unless a test mocks its own.
+  http.get('/api/digests/:id/insights', () => HttpResponse.json(fixtureInsights())),
   http.get('/api/ai/models', () =>
     HttpResponse.json({
       models: [],

@@ -7,12 +7,13 @@ import { aiKeys } from '@/features/ai/api'
 import { dashboardKeys } from '@/features/dashboard/api'
 import { uk } from '@/i18n/uk'
 import { showErrorToast } from '@/lib/errors'
+import type { DigestInsights } from './reviewTypes'
 import type { Digest, DigestKind, DigestListItem, ReviewInput } from './types'
 
 /** Generating a snapshot reads the period and the norm window; allow more than the default 10 s. */
 const GENERATE_TIMEOUT_MS = 30_000
 /** One Claude call on the server (with its own timeout); leave room for the network. */
-const AI_SUMMARY_TIMEOUT_MS = 60_000
+const AI_REVIEW_TIMEOUT_MS = 60_000
 
 export const digestKeys = {
   all: ['digests'] as const,
@@ -20,6 +21,8 @@ export const digestKeys = {
   list: (kind: DigestKind) => ['digests', 'list', kind] as const,
   period: (kind: DigestKind, date: string) => ['digests', 'period', kind, date] as const,
   unviewed: ['digests', 'unviewed'] as const,
+  insightsOf: (id: number) => ['digests', 'insights', id] as const,
+  insights: (id: number, accountId: number | null) => ['digests', 'insights', id, accountId ?? 'all'] as const,
 }
 
 const UNVIEWED_POLL_MS = 60_000
@@ -113,7 +116,10 @@ export function useRegenerateDigest() {
     meta: { silentError: true },
     onSuccess: (digest) => {
       toast(uk.digests.page.regenerated, { id: 'digest-regenerated' })
-      return afterWrite(queryClient, digest)
+      return Promise.all([
+        afterWrite(queryClient, digest),
+        queryClient.invalidateQueries({ queryKey: digestKeys.insightsOf(digest.id) }),
+      ])
     },
     onError: showErrorToast,
   })
@@ -134,11 +140,11 @@ export function useSaveReview(id: number) {
 }
 
 /** A client-side timeout is shown as the AI timeout, not as "server unavailable" (as in M2 extraction). */
-async function requestAiSummary(id: number, model?: string): Promise<Digest> {
+async function requestAiReview(id: number, model?: string): Promise<Digest> {
   try {
-    return await apiRequest<Digest>(`/digests/${id}/ai-summary`, {
+    return await apiRequest<Digest>(`/digests/${id}/ai-review`, {
       method: 'POST',
-      timeoutMs: AI_SUMMARY_TIMEOUT_MS,
+      timeoutMs: AI_REVIEW_TIMEOUT_MS,
       ...(model === undefined ? {} : { body: { model } }),
     })
   } catch (error) {
@@ -149,14 +155,33 @@ async function requestAiSummary(id: number, model?: string): Promise<Digest> {
   }
 }
 
-/** «Підсумок від ШІ»: only on button press; the returned digest replaces the cached one. */
-export function useAiSummary() {
+/**
+ * Deterministic findings of a digest (`GET /digests/{id}/insights`, no AI): computed on request from
+ * the current trades; `accountId` null = «Усі рахунки». Errors: global toast + the section's retry.
+ */
+export function useDigestInsights(id: number, accountId: number | null) {
+  return useQuery({
+    queryKey: digestKeys.insights(id, accountId),
+    queryFn: ({ signal }) =>
+      apiGet<DigestInsights>(`/digests/${id}/insights`, {
+        signal,
+        ...(accountId === null ? {} : { query: { account_id: accountId } }),
+      }),
+  })
+}
+
+/** «Огляд від ШІ» (owner 2026-12-07): only on button press; the returned digest replaces the cached one. */
+export function useDigestAiReview() {
   const queryClient = useQueryClient()
   return useMutation({
-    mutationFn: ({ digest, model }: { digest: Digest; model?: string }) => requestAiSummary(digest.id, model),
-    // The section shows the error inline and raises its own toast with the summary-specific text.
+    mutationFn: ({ digest, model }: { digest: Digest; model?: string }) => requestAiReview(digest.id, model),
+    // The section shows the error inline and raises its own toast with the review-specific text.
     meta: { silentError: true },
-    onSuccess: (digest) => afterWrite(queryClient, digest),
+    onSuccess: (digest) =>
+      Promise.all([
+        afterWrite(queryClient, digest),
+        queryClient.invalidateQueries({ queryKey: digestKeys.insightsOf(digest.id) }),
+      ]),
     onSettled: () => queryClient.invalidateQueries({ queryKey: aiKeys.usage }),
   })
 }

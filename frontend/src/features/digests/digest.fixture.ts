@@ -41,6 +41,7 @@ export function fixtureDigest(overrides: Partial<Digest> = {}): Digest {
     focus_next: null,
     ai_summary: null,
     ai_summary_has_money: false,
+    ai_review: null,
     reviewed: false,
     reviewed_at: null,
     viewed_at: '2026-11-16T08:00:00Z',

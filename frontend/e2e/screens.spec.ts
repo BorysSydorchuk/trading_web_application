@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url'
 import { expect, test, type Page, type Route } from '@playwright/test'
 import {
   ACCOUNTS, AI_MODELS, BIAS_CONFIG, BIAS_NOTE, BIAS_NOTES, CALC_INPUT, CALC_RESULT, DESCRIBE_TRADE, DIGEST_LIST_MONTHLY, EMOTION_OPTIONS, JOURNAL_FIELDS,
-  JOURNAL_TRADES, MARGIN_REQUEST, MONTHLY_BIAS_NOTE, MONTHLY_DIGEST, SYMBOL_SPECS, TRADE_SYMBOLS,
+  JOURNAL_TRADES, MARGIN_REQUEST, MONTHLY_BIAS_NOTE, MONTHLY_DIGEST, MONTHLY_INSIGHTS, SYMBOL_SPECS, TRADE_SYMBOLS,
 } from './screens.fixtures'
 
 /**
@@ -180,6 +180,7 @@ const FIXTURES: Record<string, unknown> = {
     ],
   },
   '/api/digests/by-period': MONTHLY_DIGEST,
+  '/api/digests/6/insights': MONTHLY_INSIGHTS,
   '/api/bias/notes': BIAS_NOTES,
   '/api/bias/notes/41': BIAS_NOTE,
   '/api/bias/notes/38': MONTHLY_BIAS_NOTE,
