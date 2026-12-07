@@ -100,9 +100,9 @@ def review_input(db: Session, digest_id: int) -> ReviewInput:
         keys = raw_keys()
     except ConfigError as exc:
         raise config_error(exc) from exc
-    payload = build_payload(data, rules, [])
     # journal texts of every trade the model may cite (findings, violation types, last focus)
-    payload["trades"] = build_payload(data, rules, _journals(db, evidence_ids(payload)))["trades"]
+    citable = evidence_ids(data)  # the insights JSON has the same findings / discipline / focus
+    payload = build_payload(data, rules, _journals(db, citable))
     return ReviewInput(payload, keys, {f.id: f for f in ctx.insights.findings}, ctx.current)
 
 
