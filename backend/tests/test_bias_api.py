@@ -582,6 +582,7 @@ def test_status_with_notes(app: FastAPI, client: TestClient) -> None:
     assert data["sessions"]["pre_london"]["note_id"] is None
     assert data["weekly"] == {"note_id": weekly["id"]}
     assert data["monthly"] == {"note_id": monthly["id"]}
+    assert data["periods"]["weekly"] == "2026-11-02"  # midweek: this week
 
 
 def test_status_after_friday_close_looks_up_next_periods(app: FastAPI, client: TestClient) -> None:
