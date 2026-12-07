@@ -1064,3 +1064,75 @@ Per field: the account's own Settings value when set (> 0), else the firm config
 - Removed: `accounts_counted` (`GET /api/dashboard/charts`, `kpis.today`). Added: `equity[].cum_r` and `kpis.today.series[].cum_r` (running sum of R, a trade without R adds 0), `kpis.today.total_r`.
 - Digest snapshot: `pct_basis: "pct_sum"`; `account_pct = {accounts, sum_pct}` (was `equal_weighted`; UI «Сума % угод»). A snapshot with another `pct_basis` shows its combined % only for one account until `recompute_digests --apply`. AI payload: `account_pct.sum_pct`.
 - `recompute_digests` prints, per digest whose numbers change, `% угод у статистиці old → new; сума % угод (з виключеними) old → new`.
+
+## Digest AI review (owner 2026-12-07, tier L, branch `feat/digest-ai-redesign`)
+
+Principle: the backend computes every comparison (`app.domain.digest_insights`, pure); the model only picks, interprets and writes. % and R only, never money. No raw keys (`qm_not_in_ny`, `fear`, `ny`) in the model input or output: every key travels as its Ukrainian label (violations.yaml, journal_fields.yaml, sessions below).
+
+### Insights (deterministic, no AI)
+`GET /api/digests/{id}/insights?account_id=N` (omit = «Усі рахунки»: sum of each trade's % of its own account) → `DigestInsights`, computed on request from the current trades (strategy trades; excluded trades only in `totals.with_excluded`).
+
+```
+DigestInsights {
+  scope: { account_id: int | null, label: "Усі рахунки" | <account name without size> }
+  kind: "weekly" | "monthly", period_label: "30.11–06.12.2026" | "листопад 2026"
+  lookback_label: "за 4 тижні" | "за 3 місяці"
+  totals: { in_stats: { label: "у статистиці", trades, r_n, sum_r, win_rate, sum_pct },
+            with_excluded: { label: "з виключеними", trades, sum_pct } }
+  findings: Finding[]        // top 8 by score (desc), only ranked kinds
+  all_findings: Finding[]    // every eligible finding, by score
+  discipline: { violations_count, violated_trades, violated_sum_r, clean_trades, clean_sum_r,
+                top_violation: { label, trades, sum_r } | null,
+                by_type: [{ label, trades, sum_r, evidence_trade_ids }] }
+  execution: { winners_with_mfe, avg_mfe_r, avg_realized_r, mfe_left_r,          // winners: MFE vs realized
+               losers_full_sl: { trades, sum_r }, losers_early: { trades, sum_r }, // R <= -0.9 vs > -0.9
+               planned_rr: { trades, avg_planned_rr, avg_realized_r } }          // winners with planned RR
+  bias: { days_with_bias, days_marked, days_correct, days_wrong, days_mixed,     // counted per DAY
+          aligned: { trades, sum_r }, counter: { trades, sum_r } }
+  trend: { periods: [{ label, trades, sum_r, win_rate, violations, violations_sum_r }],  // lookback, oldest first, then the current period
+           streaks: [{ label, periods }] }
+  weeks: [{ label, trades, sum_r, violations }] | null   // monthly only: its weeks
+  previous_focus: FocusReview | null
+  data_warnings: string[]    // Ukrainian sentences
+}
+Finding {
+  id: "f1"…, kind: "worked" | "cost" | "discipline" | "execution" | "trend" | "bias" | "emotion",
+  dimension_label: "Сесія", key_label: "Нью-Йорк", title: "<Ukrainian sentence with the numbers>",
+  trades: int, r_n: int, win_rate, sum_r, avg_r, sum_pct,       // numbers as strings (2 decimals)
+  impact_r: "-3.21",         // R vs the rest: r_n × (avg R of the group − avg R of the other trades)
+  score: "2.01",             // |impact_r| × confidence(n)
+  small: bool,               // 3 ≤ n < 5: «мало даних», confidence down-weighted
+  pooled: bool,              // weekly only: n < 5 this week, counted over the 4-week lookback («за 4 тижні»)
+  streak: int | null,        // consecutive periods (incl. this one) with the same sign
+  evidence_trade_ids: int[], focusable: bool
+}
+FocusReview { rule, metric, baseline: { trades, sum_r }, measured: { trades, sum_r },
+              verdict: "покращилось" | "без змін" | "гірше" }   // measured by the backend
+```
+Rules: groups with n < 3 never appear; n ≥ 5 full; 3–4 `small`. Confidence(n) = 0.3 for n 3–4, n/(n+3) for n ≥ 5. Dimensions: сесія, символ, POI, модель входу, контекст H1/H4 (в один бік / різні), таймфрейм FVG, день тижня, година, перезахід, емоція до входу, емоція після, причина виходу, порушення. Bias: a day counts once (its daily notes' marked entries: all right → правильний, all wrong → хибний, else змішаний).
+
+### AI review
+`POST /api/digests/{id}/ai-review` body `{ model?: string }` → `DigestOut` (409 `no_trades` for an empty period). Purpose `digest_review` in the usage log, model of call type `digest_summary`. One extra call only when the answer fails the schema; never another retry.
+
+Model input (`app.services.ai.digest_review`): period + totals (labelled), top findings, discipline, execution, bias, trend, weeks, previous focus with its measured result, the owner's rules (rules.yaml, Ukrainian labels + values), journal texts of the evidence trades only (money redacted).
+
+Model output (pydantic `DigestReviewAnswer`):
+```
+{ headline: str,
+  worked: [{ claim, evidence_trade_ids: int[≥1], numbers: str[] }] ≤ 3,
+  cost_me: [ same ] ≤ 3,
+  discipline: { violations_count: int, r_cost: str | null, top_violation: str | null },
+  emotions: [ same as worked ] ≤ 2,
+  last_focus_review: { focus, measured_result, verdict } | null,
+  next_focus: { finding_id: str, rule: str, metric: str } | null,
+  data_warnings: str[] ≤ 5 }
+```
+Grounding check (backend, no retry): every number in the text fields must occur in the input (tolerance 0.05, sign-free); every evidence id must be an input evidence id; `discipline.violations_count` = the backend count; `last_focus_review.verdict` = the backend verdict (null when there was no focus); `next_focus.finding_id` must be a focusable input finding; no raw key in any text. Failure → stored with `status: "failed_grounding"`; the UI shows «Висновок не пройшов перевірку» and the deterministic findings.
+
+`DigestOut.ai_review`:
+```
+{ status: "ok" | "failed_grounding", answer: DigestReviewAnswer | null, problems: string[],
+  next_focus: { rule, metric, finding_id, definition: { dimension, key, label }, baseline: { trades, sum_r } } | null,
+  model: string | null, created_at }
+```
+Stored in `digests.ai_review` (JSONB, migration). `ai_summary` (old text) stays and is shown only while `ai_review` is null; `ai_summary_stale_at` also marks `ai_review` stale. The next period's insights measure `next_focus.definition` (trades matching it: count and sum R vs the baseline): sum R higher by > 0.1 → покращилось, lower by > 0.1 → гірше, else без змін.
