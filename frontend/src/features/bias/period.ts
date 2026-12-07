@@ -1,4 +1,6 @@
 /** Bias periods (docs/api.md M4): trading day, Monday of the week, 1st of the month. Pure. */
+import { formatMonth } from '@/features/dashboard/format'
+import { uk } from '@/i18n/uk'
 import { addDays, APP_TIME_ZONE, isIsoDate, startOfMonth, startOfWeek } from '@/lib/time'
 import type { BiasKind, BiasNote } from './types'
 
@@ -39,6 +41,24 @@ export function formatDayHeader(isoDate: string): string {
 export function weekRange(monday: string): [string, string] {
   const short = (iso: string) => formatIsoDate(iso).slice(0, 5)
   return [short(monday), short(addDays(monday, 6))]
+}
+
+/** Monday "2026-12-07" → "07–11.12"; across months "30.11–04.12" (the trading week Mon–Fri). */
+export function tradingWeekRange(monday: string): string {
+  const friday = addDays(monday, 4)
+  const [mondayDay, mondayMonth] = formatIsoDate(monday).split('.')
+  const fridayShort = formatIsoDate(friday).slice(0, 5)
+  if (friday.slice(5, 7) === monday.slice(5, 7)) return `${mondayDay ?? ''}–${fridayShort}`
+  return `${mondayDay ?? ''}.${mondayMonth ?? ''}–${fridayShort}`
+}
+
+/** «Тиждень 07–11.12», «День пн 07.12», «Місяць грудень 2026» for a stored period_date. */
+export function periodLabel(kind: BiasKind, periodDate: string): string {
+  if (!isIsoDate(periodDate)) return ''
+  const e = uk.bias.editor
+  if (kind === 'weekly') return e.periodWeek(tradingWeekRange(periodDate))
+  if (kind === 'monthly') return e.periodMonth(formatMonth(periodDate))
+  return e.periodDay(weekdayFormatter.format(new Date(`${periodDate}T00:00:00Z`)), formatIsoDate(periodDate).slice(0, 5))
 }
 
 /** A result can be marked once the period has started (the session may already be over today). */

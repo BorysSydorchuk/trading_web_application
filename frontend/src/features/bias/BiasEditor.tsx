@@ -13,7 +13,7 @@ import { useUploadBiasAudio } from './api'
 import { BiasEntryCard } from './BiasEntryCard'
 import { BiasPeriodFields } from './BiasPeriodFields'
 import { DeleteBiasDialog } from './DeleteBiasDialog'
-import type { BiasKind, BiasNote } from './types'
+import type { BiasKind, BiasNote, BiasTargets } from './types'
 import { useBiasActions, type BiasActions, type EmbeddedBiasCallbacks } from './useBiasActions'
 import { useBiasForm, type BiasForm } from './useBiasForm'
 
@@ -27,6 +27,8 @@ export interface BiasEditorProps {
   note: BiasNote | null
   kind: BiasKind
   date: string
+  /** New note on the bias page: target periods for the previous / current / next choice. */
+  targets?: BiasTargets | undefined
   /** The editor created its note (voice upload or a save that stays): the page keeps this editor. */
   onCreated: (note: BiasNote) => void
   /**
@@ -42,7 +44,7 @@ export interface BiasEditorProps {
 }
 
 /** Bias note editor (PRD 6.6): kind + date, text and voice, "Заповнити з тексту", one card per symbol. */
-export function BiasEditor({ symbols, note, kind, date, onCreated, embedded }: BiasEditorProps) {
+export function BiasEditor({ symbols, note, kind, date, targets, onCreated, embedded }: BiasEditorProps) {
   const form = useBiasForm({ symbols, note, kind, date })
   const [unsentRecording, setUnsentRecordingState] = useState(false)
   // Read when a save lands (after this render), so a ref next to the state.
@@ -59,7 +61,7 @@ export function BiasEditor({ symbols, note, kind, date, onCreated, embedded }: B
   return (
     <div data-bias-editor className="flex flex-col gap-4">
       <section aria-label={e.period} className="flex flex-col gap-3 rounded-card border border-line bg-card p-5">
-        {embedded ? embedded.title : <BiasPeriodFields form={form} noteId={actions.noteId} />}
+        {embedded ? embedded.title : <BiasPeriodFields form={form} noteId={actions.noteId} targets={targets} />}
       </section>
       <div className="flex flex-col gap-4 rounded-card border border-line bg-card p-5">
         <DescriptionInput

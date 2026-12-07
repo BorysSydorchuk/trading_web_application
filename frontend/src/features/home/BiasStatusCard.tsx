@@ -37,7 +37,7 @@ export function BiasStatusCard() {
             const session = kind === 'pre_london' || kind === 'pre_ny' ? status.sessions[kind] : null
             const entry = session ?? (kind === 'weekly' ? status.weekly : status.monthly)
             const remind = session?.remind ?? false
-            const href = entry.note_id !== null ? `/bias/${entry.note_id}` : `/bias/new?kind=${kind}&date=${status.date}`
+            const href = entry.note_id !== null ? `/bias/${entry.note_id}` : `/bias/new?kind=${kind}`
             return (
               <article
                 key={kind}

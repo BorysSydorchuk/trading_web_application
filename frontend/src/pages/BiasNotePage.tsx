@@ -2,13 +2,13 @@ import { useState, type ReactNode } from 'react'
 import { ArrowLeft, Loader2 } from 'lucide-react'
 import { Link, useLocation, useParams, useSearchParams } from 'react-router'
 import { Button } from '@/components/ui/button'
-import { useBiasConfig, useBiasNote } from '@/features/bias/api'
+import { useBiasConfig, useBiasNote, useBiasTargets } from '@/features/bias/api'
 import { BiasEditor } from '@/features/bias/BiasEditor'
 import { defaultKind } from '@/features/bias/period'
-import { isBiasKind, type BiasKind, type BiasNote } from '@/features/bias/types'
+import { isBiasKind, type BiasKind, type BiasNote, type BiasTargets } from '@/features/bias/types'
 import { uk } from '@/i18n/uk'
 import { errorText } from '@/lib/errors'
-import { brusselsToday, isIsoDate } from '@/lib/time'
+import { isIsoDate } from '@/lib/time'
 
 const e = uk.bias.editor
 const NEW_ID = 'new'
@@ -19,11 +19,19 @@ function parseNoteId(raw: string | undefined): number | null {
   return Number.isSafeInteger(id) && id > 0 ? id : null
 }
 
-/** Kind and date of a new note: `?kind=…&date=…` when valid, else by Brussels time / today. */
-function newNoteStart(params: URLSearchParams): { kind: BiasKind; date: string } {
-  const kind = params.get('kind')
+function urlDate(params: URLSearchParams): string | null {
   const date = params.get('date') ?? ''
-  return { kind: isBiasKind(kind) ? kind : defaultKind(), date: isIsoDate(date) ? date : brusselsToday() }
+  return isIsoDate(date) ? date : null
+}
+
+/**
+ * Kind and date of a new note: `?kind=…&date=…` when valid; else the kind by Brussels time and
+ * the server's target period (after Friday 16:00 the next trading day / week, owner 2026-12-07).
+ */
+function newNoteStart(params: URLSearchParams, targets: BiasTargets | undefined): { kind: BiasKind; date: string } {
+  const raw = params.get('kind')
+  const kind = isBiasKind(raw) ? raw : defaultKind()
+  return { kind, date: urlDate(params) ?? targets?.[kind].target ?? '' }
 }
 
 /**
@@ -58,6 +66,8 @@ function EditorContent({ noteId }: { noteId: number | null }) {
   const ownNote = noteId !== null && created?.id === noteId
   const config = useBiasConfig()
   const note = useBiasNote(ownNote ? null : noteId)
+  const newEditor = noteId === null || ownNote
+  const targets = useBiasTargets(newEditor)
   const editorKey = noteId === null ? `new:${location.key}` : ownNote ? created.key : `note:${noteId}`
 
   if (config.data === undefined) {
@@ -67,6 +77,11 @@ function EditorContent({ noteId }: { noteId: number | null }) {
   const symbols = config.data.symbols.map((s) => s.symbol)
   const onCreated = (saved: BiasNote) => setCreated({ id: saved.id, key: editorKey })
 
+  if (noteId === null && urlDate(params) === null && targets.data === undefined) {
+    if (targets.isPending) return <Loading text={e.targetsLoading} />
+    return <LoadError text={e.targetsError} error={targets.error} onRetry={() => void targets.refetch()} busy={targets.isFetching} />
+  }
+
   let loaded: BiasNote | null = null
   if (noteId !== null && !ownNote) {
     if (note.data === undefined) {
@@ -75,9 +90,19 @@ function EditorContent({ noteId }: { noteId: number | null }) {
     }
     loaded = note.data
   }
-  const start = loaded ? { kind: loaded.kind, date: loaded.period_date } : newNoteStart(params)
+  const start = loaded ? { kind: loaded.kind, date: loaded.period_date } : newNoteStart(params, targets.data)
   // Same element type and position for a new note and the note it created, so the editor is kept.
-  return <BiasEditor key={editorKey} symbols={symbols} note={loaded} kind={start.kind} date={start.date} onCreated={onCreated} />
+  return (
+    <BiasEditor
+      key={editorKey}
+      symbols={symbols}
+      note={loaded}
+      kind={start.kind}
+      date={start.date}
+      targets={newEditor ? targets.data : undefined}
+      onCreated={onCreated}
+    />
+  )
 }
 
 function Loading({ text }: { text: string }) {

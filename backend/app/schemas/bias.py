@@ -126,3 +126,17 @@ class BiasStatus(BaseModel):
     sessions: BiasSessions
     weekly: BiasPeriodStatus
     monthly: BiasPeriodStatus
+
+
+class BiasPeriodChoiceOut(BaseModel):
+    previous: date
+    target: date  # the period a bias written now belongs to (app.domain.bias_period)
+    next: date
+
+
+class BiasTargets(BaseModel):
+    now: UtcDatetime
+    pre_london: BiasPeriodChoiceOut
+    pre_ny: BiasPeriodChoiceOut
+    weekly: BiasPeriodChoiceOut
+    monthly: BiasPeriodChoiceOut

@@ -456,9 +456,9 @@ describe('HomePage bias status', () => {
     expect(within(london).getByRole('link', { name: t.open })).toHaveAttribute('href', '/bias/7')
     const ny = screen.getByRole('article', { name: uk.bias.kinds.pre_ny })
     expect(within(ny).getByText(t.reminder(uk.bias.kinds.pre_ny))).toBeInTheDocument()
-    expect(within(ny).getByRole('link', { name: t.record })).toHaveAttribute('href', '/bias/new?kind=pre_ny&date=2026-11-06')
+    expect(within(ny).getByRole('link', { name: t.record })).toHaveAttribute('href', '/bias/new?kind=pre_ny')
     expect(within(screen.getByRole('article', { name: uk.bias.kinds.weekly })).getByRole('link', { name: t.open })).toHaveAttribute('href', '/bias/8')
-    expect(within(screen.getByRole('article', { name: uk.bias.kinds.monthly })).getByRole('link', { name: t.record })).toHaveAttribute('href', '/bias/new?kind=monthly&date=2026-11-06')
+    expect(within(screen.getByRole('article', { name: uk.bias.kinds.monthly })).getByRole('link', { name: t.record })).toHaveAttribute('href', '/bias/new?kind=monthly')
     expect(within(london).queryByRole('status')).not.toBeInTheDocument()
   })
 
