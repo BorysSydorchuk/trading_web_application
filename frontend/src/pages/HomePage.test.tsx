@@ -29,7 +29,9 @@ function status(overrides: Partial<BiasStatus> = {}): BiasStatus {
       pre_london: { note_id: 7, missing: false, remind: false, from: '07:45', until: '11:00' },
       pre_ny: { note_id: null, missing: true, remind: true, from: '12:30', until: '16:00' },
     },
-    weekly: { note_id: 8 }, monthly: { note_id: null }, ...overrides,
+    weekly: { note_id: 8 }, monthly: { note_id: null },
+    periods: { pre_london: '2026-11-06', pre_ny: '2026-11-06', weekly: '2026-11-02', monthly: '2026-11-01' },
+    ...overrides,
   }
 }
 
@@ -449,9 +451,9 @@ describe('HomePage errors, stop banner, digest suggestion', () => {
 })
 
 describe('HomePage bias status', () => {
-  it('shows all periods, server reminders and links with the server Brussels date', async () => {
+  it('shows all periods, server reminders and links, headed by the server target week', async () => {
     renderWithProviders(<HomePage />)
-    expect(await screen.findByText(t.date('2026-11-06'))).toBeInTheDocument()
+    expect(await screen.findByText(uk.bias.editor.periodWeek('02–06.11'))).toBeInTheDocument()
     const london = screen.getByRole('article', { name: uk.bias.kinds.pre_london })
     expect(within(london).getByRole('link', { name: t.open })).toHaveAttribute('href', '/bias/7')
     const ny = screen.getByRole('article', { name: uk.bias.kinds.pre_ny })
@@ -481,12 +483,17 @@ describe('HomePage bias status', () => {
   })
 
   it('trusts remind=false for missing weekend sessions without browser time calculations', async () => {
-    const data = status({ date: '2026-11-07', weekday: false })
+    // Saturday: the header shows next week (server target), not the calendar date.
+    const data = status({
+      date: '2026-11-07', weekday: false,
+      periods: { pre_london: '2026-11-09', pre_ny: '2026-11-09', weekly: '2026-11-09', monthly: '2026-11-01' },
+    })
     data.sessions.pre_london = { ...data.sessions.pre_london, note_id: null, missing: true }
     data.sessions.pre_ny.remind = false
     mockApi(http.get('/api/bias/status', () => HttpResponse.json(data)))
     renderWithProviders(<HomePage />)
-    await screen.findByText(t.date(data.date))
+    await screen.findByText(uk.bias.editor.periodWeek('09–13.11'))
+    expect(screen.queryByText(uk.bias.editor.periodWeek('02–06.11'))).not.toBeInTheDocument()
     expect(screen.getAllByText(t.missing)).toHaveLength(3)
     expect(screen.queryByText(t.reminder(uk.bias.kinds.pre_london))).not.toBeInTheDocument()
     expect(screen.queryByText(t.reminder(uk.bias.kinds.pre_ny))).not.toBeInTheDocument()
@@ -514,7 +521,7 @@ describe('HomePage bias status', () => {
     let requests = 0
     mockApi(http.get('/api/bias/status', () => { requests += 1; return HttpResponse.json(data) }))
     const { unmount } = renderWithProviders(<HomePage />)
-    await screen.findByText(t.date(data.date))
+    await screen.findByText(uk.bias.editor.periodWeek('02–06.11'))
     expect(screen.queryByText(t.reminder(uk.bias.kinds.pre_ny))).not.toBeInTheDocument()
     // Keep network and React scheduling real; advance only the polling interval's clock.
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
@@ -522,7 +529,7 @@ describe('HomePage bias status', () => {
       // Remount so the query observer schedules its polling timer on the controlled clock.
       unmount()
       const mounted = renderWithProviders(<HomePage />)
-      await screen.findByText(t.date(data.date))
+      await screen.findByText(uk.bias.editor.periodWeek('02–06.11'))
       const before = requests
       data = status()
       await act(async () => { vi.advanceTimersByTime(60_000) })

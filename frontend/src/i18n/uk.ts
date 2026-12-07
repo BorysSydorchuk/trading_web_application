@@ -874,7 +874,6 @@ export const uk = {
       loading: 'Завантаження стану біасу…',
       loadError: 'Не вдалося оновити стан біасу.',
       unavailable: '?',
-      date: (date: string) => `${date} · час Брюсселя`,
       missing: 'Ще не записано',
       present: 'Записано',
       record: 'Записати біас',

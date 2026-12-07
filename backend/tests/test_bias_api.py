@@ -591,6 +591,12 @@ def test_status_after_friday_close_looks_up_next_periods(app: FastAPI, client: T
     monday = create(client, kind="pre_london", period_date="2026-11-30", entries=[])
     data = status_at(app, client, datetime(2026, 11, 27, 15, 30, tzinfo=UTC))
     assert data["date"] == "2026-11-27"
+    assert data["periods"] == {
+        "pre_london": "2026-11-30",
+        "pre_ny": "2026-11-30",
+        "weekly": "2026-11-30",
+        "monthly": "2026-11-01",
+    }
     assert data["weekly"] == {"note_id": next_week["id"]}
     assert data["sessions"]["pre_london"]["note_id"] == monday["id"]
     assert data["sessions"]["pre_ny"]["missing"] is True

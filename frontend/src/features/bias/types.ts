@@ -18,6 +18,8 @@ export interface BiasStatus {
   }>
   weekly: { note_id: number | null }
   monthly: { note_id: number | null }
+  /** period_date each kind looks up (server target_period: after Friday 16:00 the next week). */
+  periods: Record<BiasKind, string>
 }
 
 /** GET /api/bias/targets: the period a note written now is for, with the one before and after. */

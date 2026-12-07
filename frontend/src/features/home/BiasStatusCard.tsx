@@ -2,6 +2,7 @@ import { Link } from 'react-router'
 import { Card } from '@/components/studio/Card'
 import { Button } from '@/components/ui/button'
 import { useBiasStatus } from '@/features/bias/api'
+import { periodLabel } from '@/features/bias/period'
 import { BIAS_KINDS } from '@/features/bias/types'
 import { uk } from '@/i18n/uk'
 import { errorText } from '@/lib/errors'
@@ -9,7 +10,7 @@ import { cn } from '@/lib/utils'
 
 const t = uk.bias.status
 
-/** Compact bias status (M4): four periods with «Записати / Відкрити біас» and the server's reminders. */
+/** Compact bias status (M4; header = target week, owner 2026-12-07): four periods with «Записати / Відкрити біас» and the server's reminders. */
 export function BiasStatusCard() {
   const query = useBiasStatus()
   const status = query.data
@@ -19,7 +20,7 @@ export function BiasStatusCard() {
         <h2 id="home-bias-status" className="type-card-title text-base">
           {t.title}
         </h2>
-        {status && !query.isError && <p className="text-xs text-ink-muted">{t.date(status.date)}</p>}
+        {status && !query.isError && <p className="text-xs text-ink-muted">{periodLabel('weekly', status.periods.weekly)}</p>}
       </div>
       {query.isPending && <p role="status" className="text-sm text-ink-muted">{t.loading}</p>}
       {query.isError && (

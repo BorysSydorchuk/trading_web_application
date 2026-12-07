@@ -19,7 +19,13 @@ from app.domain.bias_period import target_period
 from app.domain.sessions import DEFAULT_TZ, to_local
 from app.models import BiasNote
 from app.models.enums import BiasKind
-from app.schemas.bias import BiasPeriodStatus, BiasSessions, BiasSessionStatus, BiasStatus
+from app.schemas.bias import (
+    BiasPeriodStatus,
+    BiasSessions,
+    BiasSessionStatus,
+    BiasStatus,
+    BiasTargetPeriods,
+)
 
 WEEKDAYS = range(5)  # Monday..Friday
 
@@ -60,4 +66,5 @@ def bias_status(db: Session, config: BiasConfig, now: datetime) -> BiasStatus:
         sessions=BiasSessions.model_validate(sessions),
         weekly=BiasPeriodStatus(note_id=note_ids.get(BiasKind.WEEKLY.value)),
         monthly=BiasPeriodStatus(note_id=note_ids.get(BiasKind.MONTHLY.value)),
+        periods=BiasTargetPeriods.model_validate({k.value: d for k, d in periods.items()}),
     )

@@ -452,6 +452,7 @@ Endpoints:
   weekly: { note_id | null }, monthly: { note_id | null } }`.
   `remind` = weekday and Brussels now in [from, until) and no note. Used by Головна (cards + "Записати біас") and the sidebar Біас badge (count of `remind: true`), polled every 60 s.
   Since 2026-12-07 every kind looks up the note of its **target period** (below), not of today's calendar period.
+  `periods: { pre_london, pre_ny, weekly, monthly }` = those target `period_date`s; the Home «Біас» card header shows `periods.weekly` as «Тиждень 07–11.12» (owner 2026-12-07).
 
 ### Bias target period (owner 2026-12-07)
 - One backend function: `app.domain.bias_period.target_period(kind, now)`; Brussels local time, DST via zoneinfo. Close = Friday 16:00 Brussels.
