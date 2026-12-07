@@ -66,8 +66,7 @@ function EditorContent({ noteId }: { noteId: number | null }) {
   const ownNote = noteId !== null && created?.id === noteId
   const config = useBiasConfig()
   const note = useBiasNote(ownNote ? null : noteId)
-  const newEditor = noteId === null || ownNote
-  const targets = useBiasTargets(newEditor)
+  const targets = useBiasTargets(noteId === null)
   const editorKey = noteId === null ? `new:${location.key}` : ownNote ? created.key : `note:${noteId}`
 
   if (config.data === undefined) {
@@ -99,7 +98,7 @@ function EditorContent({ noteId }: { noteId: number | null }) {
       note={loaded}
       kind={start.kind}
       date={start.date}
-      targets={newEditor ? targets.data : undefined}
+      targets={noteId === null ? targets.data : undefined}
       onCreated={onCreated}
     />
   )

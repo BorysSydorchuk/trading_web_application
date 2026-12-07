@@ -94,7 +94,7 @@ describe('HomePage layout (M8-10b)', () => {
     const chips = await screen.findByRole('navigation', { name: h.header.chips })
     expect(await within(chips).findByText(h.header.session('NY', h.header.entriesAllowed))).toBeInTheDocument()
     expect(within(chips).getByText(h.header.london('EURUSD ↑ GER40 ↑'))).toBeInTheDocument()
-    expect(within(chips).getByRole('link', { name: h.header.biasNyLabel })).toHaveAttribute('href', '/bias/new?kind=pre_ny&date=2026-11-19')
+    expect(within(chips).getByRole('link', { name: h.header.biasNyLabel })).toHaveAttribute('href', '/bias/new?kind=pre_ny')
     expect(within(chips).getByRole('link', { name: h.header.calculator })).toHaveAttribute('href', '/calculator')
     // The old compact calculator is gone: the full page has the same function.
     expect(screen.queryByRole('region', { name: uk.calculator.home.title })).not.toBeInTheDocument()
@@ -105,7 +105,7 @@ describe('HomePage layout (M8-10b)', () => {
     renderWithProviders(<HomePage />)
     const chips = await screen.findByRole('navigation', { name: h.header.chips })
     const london = await within(chips).findByRole('link', { name: h.header.londonMissing })
-    expect(london).toHaveAttribute('href', '/bias/new?kind=pre_london&date=2026-11-19')
+    expect(london).toHaveAttribute('href', '/bias/new?kind=pre_london')
     expect(within(london).getByText(h.header.londonMissing)).toHaveClass('text-warning')
     expect(within(chips).queryByRole('link', { name: h.header.biasNyLabel })).not.toBeInTheDocument()
     expect(within(chips).getByText(h.header.session(h.header.sessions.outside, h.header.entriesForbidden))).toBeInTheDocument()

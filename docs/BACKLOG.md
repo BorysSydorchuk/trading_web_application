@@ -81,3 +81,4 @@ Ideas outside the current milestone. The PM decides when they enter a milestone.
 - (2026-12-01) `FileCache` sees a change by mtime + size: two same-size saves of a config file within one mtime tick are seen as one (test race fixed in test_firms_config; a hand edit is not affected). The same pattern may be in other config reload tests.
 - (2026-12-01, digest follow-ups code-review LOW) `recompute_digests --missing`: a period skipped for two currencies is only a log line, not in the Ukrainian summary.
 - (2026-12-01, gate low-RAM review LOW) `make -n check` / `make -i check` print «[gate] PASS» though nothing ran / errors were ignored; an empty `PYTEST_WORKERS=` breaks `pytest -n`; stale comments «-n auto» (Makefile) and vite.config.ts:57.
+- (code-reviewer LOW, 2026-12-07) Home «Біас» card header shows today's date while its rows look up the target period (next Monday / week at the weekend): show the target period per row.

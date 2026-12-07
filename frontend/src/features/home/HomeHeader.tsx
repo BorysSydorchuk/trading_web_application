@@ -3,7 +3,6 @@ import { Link } from 'react-router'
 import { HeaderChip } from '@/components/studio/Pill'
 import { NativeSelect } from '@/components/ui/native-select'
 import { uk } from '@/i18n/uk'
-import { brusselsToday } from '@/lib/time'
 import { cn } from '@/lib/utils'
 import { brusselsHeaderDate, brusselsHourMinute } from './dates'
 import type { HomeBiasToday, HomeSession } from './types'
@@ -80,7 +79,6 @@ export interface HomeHeaderProps {
 
 /** Date · time (Brussels), account chip, session chip, today's London bias, «+ Біас NY», «Калькулятор». */
 export function HomeHeader({ now, session, bias, accounts, accountId, onAccount }: HomeHeaderProps) {
-  const today = brusselsToday(new Date(now))
   const sessionName = session ? h.sessions[session.key] : null
   return (
     <header className="flex flex-wrap items-center justify-between gap-3.5">
@@ -95,9 +93,9 @@ export function HomeHeader({ now, session, bias, accounts, accountId, onAccount 
             {h.session(sessionName, session.entries_allowed ? h.entriesAllowed : h.entriesForbidden)}
           </HeaderChip>
         )}
-        {bias && <LondonChip bias={bias.pre_london} newHref={`/bias/new?kind=pre_london&date=${today}`} />}
+        {bias && <LondonChip bias={bias.pre_london} newHref="/bias/new?kind=pre_london" />}
         {bias?.pre_ny_missing && (
-          <Link to={`/bias/new?kind=pre_ny&date=${today}`} aria-label={h.biasNyLabel} className={CHIP_LINK}>
+          <Link to="/bias/new?kind=pre_ny" aria-label={h.biasNyLabel} className={CHIP_LINK}>
             <HeaderChip tone="warning">{h.biasNy}</HeaderChip>
           </Link>
         )}

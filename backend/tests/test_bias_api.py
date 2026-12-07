@@ -587,14 +587,20 @@ def test_status_with_notes(app: FastAPI, client: TestClient) -> None:
 def test_status_after_friday_close_looks_up_next_periods(app: FastAPI, client: TestClient) -> None:
     # Friday 27.11.2026 16:30 CET and November's last session is Mon 30.11: month unchanged.
     next_week = create(client, kind="weekly", period_date="2026-11-30")
-    this_week = create(client, kind="weekly", period_date="2026-11-23")
+    create(client, kind="weekly", period_date="2026-11-23")  # this week: not looked up
     monday = create(client, kind="pre_london", period_date="2026-11-30", entries=[])
     data = status_at(app, client, datetime(2026, 11, 27, 15, 30, tzinfo=UTC))
     assert data["date"] == "2026-11-27"
     assert data["weekly"] == {"note_id": next_week["id"]}
-    assert data["weekly"]["note_id"] != this_week["id"]
     assert data["sessions"]["pre_london"]["note_id"] == monday["id"]
     assert data["sessions"]["pre_ny"]["missing"] is True
+
+
+def test_status_after_the_month_close_looks_up_next_month(app: FastAPI, client: TestClient) -> None:
+    february = create(client, kind="monthly", period_date="2027-02-01")
+    create(client, kind="monthly", period_date="2027-01-01")
+    data = status_at(app, client, datetime(2027, 1, 29, 15, 30, tzinfo=UTC))  # Fri 16:30 CET
+    assert data["monthly"] == {"note_id": february["id"]}
 
 
 def test_targets(app: FastAPI, client: TestClient) -> None:
