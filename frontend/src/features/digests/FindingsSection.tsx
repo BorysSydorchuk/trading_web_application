@@ -80,9 +80,15 @@ function InsightsBody({ insights, forceOpen }: { insights: DigestInsights; force
 
 function FindingRow({ finding, lookbackLabel }: { finding: Finding; lookbackLabel: string }) {
   return (
-    <li data-testid="digest-finding" className="flex flex-col gap-1.5 py-2.5">
+    <li
+      data-testid="digest-finding"
+      data-small={finding.small || undefined}
+      className={`flex flex-col gap-1.5 py-2.5${finding.small ? ' opacity-70' : ''}`}
+    >
       <div className="flex flex-wrap items-start gap-x-3 gap-y-1">
-        <p className="m-0 min-w-0 flex-1 text-sm leading-relaxed text-ink">{finding.title}</p>
+        <p className={`m-0 min-w-0 flex-1 text-sm leading-relaxed ${finding.small ? 'text-ink-muted' : 'text-ink'}`}>
+          {finding.title}
+        </p>
         <span className="num ml-auto flex items-baseline gap-2 text-right text-xs text-ink-muted">
           {t.groupSize(finding.trades)}
           {finding.sum_r !== null && <RText value={finding.sum_r} className="text-sm font-semibold" />}

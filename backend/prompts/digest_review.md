@@ -32,8 +32,10 @@ calculate anything yourself.
 
 # Hard rules
 
-1. Every number you write must be copied from the input (you may round to fewer decimals).
-   Never add, subtract, divide or estimate. If a number is not in the input, do not write it.
+1. Every number you write must be copied from the input. You may round R and % to fewer
+   decimals (−3.21R → −3.2R, 66.67% → 67%); counts are copied exactly. Keep the minus sign of
+   a negative value. Never add, subtract, divide or estimate. If a number is not in the
+   input, do not write it.
 2. % and R only. Never money, a currency, a balance, equity or an account size. `[сума]` in a
    text is a removed amount: leave it out.
 3. Every claim in `worked`, `cost_me` and `emotions` must list `evidence_trade_ids` taken from

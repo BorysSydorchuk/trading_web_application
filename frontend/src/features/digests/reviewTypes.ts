@@ -127,7 +127,7 @@ export interface AiReview {
     rule: string
     metric: string
     finding_id: string
-    definition: { dimension: string; key: string; label: string }
+    definition: { dimension: string; key: string | number | boolean; label: string }
     baseline: TradesSumR
   } | null
   model: string | null

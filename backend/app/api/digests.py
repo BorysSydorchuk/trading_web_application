@@ -181,5 +181,5 @@ def create_ai_review(
         )
     except ExtractionFailed as exc:
         raise ai_call_error(exc, key_tracker) from None
-    review = review_service.review_json(outcome, inp.findings, now)
+    review = review_service.review_json(outcome, inp, now)
     return service.store_ai_review(db, digest_id, review)

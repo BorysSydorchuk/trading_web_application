@@ -19,6 +19,7 @@ from app.domain.digest_insights import (
     bias_days,
     build_insights,
     confidence,
+    group_totals,
     measure_focus,
 )
 
@@ -314,3 +315,39 @@ def test_empty_period() -> None:
 @pytest.mark.parametrize("count", [8])
 def test_top_findings_are_capped(count: int) -> None:
     assert len(build_insights(inp(golden_week())).findings) <= count
+
+
+def test_binary_mirror_of_a_small_side_is_not_a_finding() -> None:
+    trades = [trade("1.0", symbol=f"S{i}") for i in range(8)]
+    trades += [trade("-1.0", is_reentry=True, symbol=f"R{i}") for i in range(2)]
+    result = build_insights(inp(trades))
+    assert all(f.dimension_label != "Перезахід" for f in result.all_findings)
+
+
+def test_group_against_one_or_two_other_trades_is_not_compared() -> None:
+    trades = [trade("1.0", session="london") for _ in range(6)]
+    trades += [trade("-1.0", session="ny") for _ in range(2)]
+    assert find(build_insights(inp(trades)), "Сесія", "Лондон") is None
+
+
+def test_pooled_focus_baseline_is_the_current_period_only() -> None:
+    week = [*golden_week(), trade("-1.0", 1, symbol="USDJPY", session="london")]
+    past = tuple(
+        PeriodTrades(
+            label=f"w{i}",
+            trades=tuple(trade("-1.0", -7 * (i + 1), symbol="USDJPY") for _ in range(2)),
+        )
+        for i in range(3)
+    )
+    result = build_insights(inp(week, lookback=past))
+    usd = find(result, "Символ", "USDJPY")
+    assert usd is not None
+    assert usd.pooled
+    assert usd.trades == 7
+    n, sum_r, _ids = group_totals("symbol", "USDJPY", week)
+    assert (n, sum_r) == (1, D("-1.0"))
+
+
+def test_win_flag_overrides_r() -> None:
+    trades = [trade("0.5", win=False) for _ in range(5)] + [trade("-1.0") for _ in range(5)]
+    assert build_insights(inp(trades)).totals.win_rate == 0

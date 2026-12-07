@@ -1,4 +1,4 @@
-# ruff: noqa: RUF001 - Ukrainian labels
+# ruff: noqa: RUF001, RUF003 - Ukrainian labels and typographic signs
 """Digest AI review (owner 2026-12-07; docs/api.md «Digest AI review»).
 
 The backend's findings (`app.services.digest_insights`) go to the model with Ukrainian labels
@@ -30,6 +30,7 @@ from app.services.ai.extraction import (
     CallSpec,
     ExtractionFailed,
     ExtractionSettings,
+    ModelCall,
     UsageSummary,
     call_model,
     usage_summary,
@@ -44,8 +45,12 @@ PROMPT_FILE = "digest_review.md"
 MAX_TEXT = 400
 MAX_JOURNAL_CHARS = 2000
 TRUNCATED = " […]"
-NUMBER_TOLERANCE = Decimal("0.05")
-_NUMBER = re.compile(r"\d+(?:[.,]\d+)?")
+# A sign counts only at a word start, so ranges like 3-4 or 30.11–06.12 carry no sign.
+_NUMBER = re.compile(r"(?<![\w.,])([-+−]?)(\d+(?:[.,]\d+)?)")
+# Values never quoted as numbers: trade ids, finding ids, and the trader's own journal words.
+_NOT_NUMBERS = frozenset(
+    {"id", "evidence_trade_ids", "measured_trade_ids", "mistakes", "lesson", "raw_text"}
+)
 type Json = dict[str, Any]
 
 
@@ -223,14 +228,68 @@ def evidence_ids(payload: Mapping[str, Any]) -> set[int]:
 # --- grounding -------------------------------------------------------------------------------
 
 
-def _numbers(text: str) -> list[Decimal]:
+@dataclass(frozen=True)
+class Written:
+    """A number as the model wrote it: its sign ("" = none) and value."""
+
+    sign: str
+    value: Decimal
+
+
+def _numbers(text: str) -> list[Written]:
     out = []
-    for match in _NUMBER.findall(text):
+    for sign, digits in _NUMBER.findall(text):
         try:
-            out.append(Decimal(match.replace(",", ".")))
+            value = Decimal(digits.replace(",", "."))
         except InvalidOperation:  # pragma: no cover - the pattern only matches numbers
             continue
+        out.append(Written("-" if sign in ("-", "−") else sign, value))
     return out
+
+
+def _signed(w: Written) -> Decimal:
+    return -w.value if w.sign == "-" else w.value
+
+
+def allowed_numbers(payload: Any) -> set[Decimal]:
+    """Every number the input states (signed), outside ids and journal texts."""
+    out: set[Decimal] = set()
+
+    def walk(value: Any) -> None:
+        if isinstance(value, bool) or value is None:
+            return
+        if isinstance(value, int | float | Decimal):
+            out.add(Decimal(str(value)))
+        elif isinstance(value, str):
+            out.update(_signed(w) for w in _numbers(value))
+        elif isinstance(value, Mapping):
+            for key, item in value.items():
+                if key not in _NOT_NUMBERS:
+                    walk(item)
+        elif isinstance(value, list | tuple):
+            for item in value:
+                walk(item)
+
+    walk(payload)
+    return out
+
+
+def _close(written: Decimal, source: Decimal) -> bool:
+    """Rounding to the decimals written (1.5 for 1.54, 67 for 66.67); a whole number written
+    for a whole source (a count) must match exactly, so 3 never passes for 4."""
+    exponent = written.as_tuple().exponent
+    decimals = -exponent if isinstance(exponent, int) and exponent < 0 else 0
+    if decimals == 0 and source == source.to_integral_value():
+        return written == source
+    return abs(written - source) <= Decimal(5) / (Decimal(10) ** (decimals + 1))
+
+
+def _grounded(w: Written, allowed: set[Decimal]) -> bool:
+    """A written sign must match (a loss is never quoted as a gain); a number without a sign
+    may quote either («втратив 5R» for -5.00)."""
+    if w.sign:
+        return any(_close(_signed(w), a) for a in allowed)
+    return any(_close(w.value, abs(a)) for a in allowed)
 
 
 def _texts(answer: DigestReviewAnswer) -> list[str]:
@@ -246,13 +305,11 @@ def _texts(answer: DigestReviewAnswer) -> list[str]:
     return texts
 
 
-def _grounded(value: Decimal, allowed: Sequence[Decimal]) -> bool:
-    return any(abs(value - a) <= NUMBER_TOLERANCE for a in allowed)
-
-
-def _number_problems(texts: Iterable[str], payload_text: str) -> list[str]:
-    allowed = sorted(set(_numbers(payload_text)))
-    bad = sorted({str(n) for t in texts for n in _numbers(t) if not _grounded(n, allowed)})
+def _number_problems(texts: Iterable[str], payload: Mapping[str, Any]) -> list[str]:
+    allowed = allowed_numbers(payload)
+    bad = sorted(
+        {f"{w.sign}{w.value}" for t in texts for w in _numbers(t) if not _grounded(w, allowed)}
+    )
     return [f"число не з вхідних даних: {n}" for n in bad]
 
 
@@ -292,9 +349,7 @@ def _backend_problems(answer: DigestReviewAnswer, payload: Mapping[str, Any]) ->
 
 def _raw_key_problems(texts: Iterable[str], raw_keys: Iterable[str]) -> list[str]:
     joined = "\n".join(texts)
-    found = sorted(
-        k for k in set(raw_keys) if re.search(rf"(?<![\w]){re.escape(k)}(?![\w])", joined)
-    )
+    found = sorted(k for k in set(raw_keys) if re.search(rf"(?<!\w){re.escape(k)}(?!\w)", joined))
     return [f"сирий ключ у тексті: {k}" for k in found]
 
 
@@ -302,9 +357,8 @@ def grounding_problems(
     answer: DigestReviewAnswer, payload: Mapping[str, Any], raw_keys: Iterable[str]
 ) -> list[str]:
     texts = _texts(answer)
-    payload_text = json.dumps(payload, ensure_ascii=False)
     return [
-        *_number_problems(texts, payload_text),
+        *_number_problems(texts, payload),
         *_evidence_problems(answer, payload),
         *_backend_problems(answer, payload),
         *_raw_key_problems(texts, raw_keys),
@@ -361,20 +415,20 @@ def review_digest(
         convert=parse_answer,
         purpose=PURPOSE,
     )
-    kwargs = {
-        "client": client,
-        "settings": settings,
-        "usage_log": usage_log,
-        "clock": clock,
-        "now": now,
-    }
+
+    def attempt() -> ModelCall:
+        # call_model writes one usage-log line per attempt (the retry is logged and billed too)
+        return call_model(
+            spec, client=client, settings=settings, usage_log=usage_log, clock=clock, now=now
+        )
+
     try:
-        call = call_model(spec, **kwargs)  # type: ignore[arg-type]
+        call = attempt()
     except ExtractionFailed as exc:
         if exc.kind != "invalid_output":
             raise
         logger.warning("AI digest review: answer did not fit the schema, one more call")
-        call = call_model(spec, **kwargs)  # type: ignore[arg-type]
+        call = attempt()
     answer: DigestReviewAnswer = call.output
     problems = grounding_problems(answer, payload, raw_keys)
     status: Literal["ok", "failed_grounding"] = "failed_grounding" if problems else "ok"

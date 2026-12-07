@@ -8,10 +8,11 @@ labels and the previous period's focus, and runs `app.domain.digest_insights`. R
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from typing import Any, Literal
 from zoneinfo import ZoneInfo
 
@@ -27,6 +28,8 @@ from app.models import Account, BiasEntry, BiasNote, Digest, Trade
 from app.models.enums import BiasKind, ExcursionStatus
 
 type Json = dict[str, Any]
+
+logger = logging.getLogger(__name__)
 
 LOOKBACK_PERIODS = 3
 ALL_ACCOUNTS_LABEL = "Усі рахунки"
@@ -56,6 +59,7 @@ class InsightContext:
     scope_label: str
     period_label: str
     insights: di.Insights
+    current: tuple[di.InsightTrade, ...]  # strategy trades of the period
     with_excluded_trades: int
     with_excluded_pct: Decimal
     labels: di.Labels
@@ -98,7 +102,8 @@ def _month_weeks(start: date, end: date) -> list[tuple[date, date]]:
     return weeks
 
 
-def _utc_bound(day: date, tz: str) -> datetime:
+def _local_midnight(day: date, tz: str) -> datetime:
+    """Aware local midnight; Trade.close_time is timestamptz, so it compares as UTC."""
     return datetime.combine(day, time(0), tzinfo=ZoneInfo(tz))
 
 
@@ -120,7 +125,7 @@ def _list(value: Any) -> tuple[str, ...]:
     return tuple(str(v) for v in value) if isinstance(value, list) else ()
 
 
-def to_insight_trade(trade: Trade, tz: str) -> di.InsightTrade:
+def to_insight_trade(trade: Trade, tz: str, breakeven_r: Decimal) -> di.InsightTrade:
     final = trade.excursion_status == ExcursionStatus.FINAL.value
     close = trade.close_time
     if close is None:  # pragma: no cover - only closed trades are loaded
@@ -149,7 +154,15 @@ def to_insight_trade(trade: Trade, tz: str) -> di.InsightTrade:
         emotion_after=trade.emotion_after,
         bias_alignment=trade.bias_alignment_override or trade.bias_alignment,
         violations=tuple(v.rule_key for v in trade.rule_violations),
+        win=_is_win(trade, breakeven_r),
     )
+
+
+def _is_win(trade: Trade, breakeven_r: Decimal) -> bool:
+    """The digest's outcome rule (digest_metrics.outcome), so win rates match the card."""
+    if trade.r_multiple is not None and abs(trade.r_multiple) < breakeven_r:
+        return False
+    return trade.net_pnl is not None and trade.net_pnl > 0
 
 
 def _load(db: Session, since: date, until: date, tz: str, account_id: int | None) -> list[Trade]:
@@ -158,8 +171,8 @@ def _load(db: Session, since: date, until: date, tz: str, account_id: int | None
         .where(
             Trade.close_time.is_not(None),
             Trade.net_pnl.is_not(None),
-            Trade.close_time >= _utc_bound(since, tz),
-            Trade.close_time < _utc_bound(until + timedelta(days=1), tz),
+            Trade.close_time >= _local_midnight(since, tz),
+            Trade.close_time < _local_midnight(until + timedelta(days=1), tz),
         )
         .options(selectinload(Trade.rule_violations))
         .order_by(Trade.close_time, Trade.id)
@@ -191,7 +204,10 @@ def previous_focus(db: Session, digest: Digest) -> di.FocusDefinition | None:
     previous = db.scalars(
         select(Digest).where(Digest.kind == digest.kind, Digest.period_start == starts[-1])
     ).one_or_none()
-    review = previous.ai_review if previous is not None else None
+    if previous is None:
+        return None
+    previous_id = previous.id
+    review = previous.ai_review
     focus = review.get("next_focus") if isinstance(review, Mapping) else None
     if not isinstance(focus, Mapping):
         return None
@@ -202,12 +218,20 @@ def previous_focus(db: Session, digest: Digest) -> di.FocusDefinition | None:
     key = definition.get("key")
     if not isinstance(key, str | int | bool):
         return None
+    try:
+        baseline_trades = int(baseline["trades"])
+        baseline_sum_r = Decimal(str(baseline["sum_r"]))
+    except (KeyError, TypeError, ValueError, InvalidOperation):
+        logger.warning("Digest %s: stored next focus has a bad baseline, not measured", previous_id)
+        return None
+    if not baseline_sum_r.is_finite():
+        return None
     return di.FocusDefinition(
         dimension=str(definition.get("dimension")),
         key=key,
         label=str(definition.get("label", "")),
-        baseline_trades=int(baseline.get("trades", 0)),
-        baseline_sum_r=Decimal(str(baseline.get("sum_r", "0"))),
+        baseline_trades=baseline_trades,
+        baseline_sum_r=baseline_sum_r,
         rule=str(focus.get("rule", "")),
         metric=str(focus.get("metric", "")),
     )
@@ -227,7 +251,9 @@ def build_context(db: Session, digest_id: int, account_id: int | None) -> Insigh
     if digest is None:
         raise ApiError(404, "not_found", "Digest not found", {"id": digest_id})
     try:
-        tz = get_rules().timezone
+        rules = get_rules()
+        tz = rules.timezone
+        breakeven_r = rules.breakeven_r_threshold
         labels = _labels()
     except ConfigError as exc:
         raise config_error(exc) from exc
@@ -235,8 +261,8 @@ def build_context(db: Session, digest_id: int, account_id: int | None) -> Insigh
     start, end = digest.period_start, digest.period_end
     starts = _lookback_starts(kind, start)
     rows = _load(db, starts[0], end, tz, account_id)
-    strategy = [to_insight_trade(t, tz) for t in rows if not t.excluded_from_stats]
-    excluded = [to_insight_trade(t, tz) for t in rows if t.excluded_from_stats]
+    strategy = [to_insight_trade(t, tz, breakeven_r) for t in rows if not t.excluded_from_stats]
+    excluded = [to_insight_trade(t, tz, breakeven_r) for t in rows if t.excluded_from_stats]
     current = _between(strategy, start, end)
     lookback = tuple(
         di.PeriodTrades(period_label(kind, s), _between(strategy, s, _period_end(kind, s)))
@@ -257,7 +283,8 @@ def build_context(db: Session, digest_id: int, account_id: int | None) -> Insigh
             weeks=weeks,
             bias_marks=_bias_marks(db, start, end),
             labels=labels,
-            previous_focus=previous_focus(db, digest),
+            # the focus belongs to the review written on all accounts: measured there only
+            previous_focus=previous_focus(db, digest) if account_id is None else None,
         )
     )
     all_current = [*current, *_between(excluded, start, end)]
@@ -266,6 +293,7 @@ def build_context(db: Session, digest_id: int, account_id: int | None) -> Insigh
         scope_label=_scope_label(db, account_id),
         period_label=label,
         insights=insights,
+        current=current,
         with_excluded_trades=len(all_current),
         with_excluded_pct=sum(
             (t.pnl_pct for t in all_current if t.pnl_pct is not None), Decimal(0)

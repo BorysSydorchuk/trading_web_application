@@ -369,10 +369,10 @@ def _payload() -> dict[str, Any]:
                 "small": True,
                 "focusable": True,
                 "evidence_trade_ids": [3, 4, 5],
-                "sum_r": "-3.00",
+                "sum_r": "-3.04",
             },
         ],
-        "discipline": {"violations_count": 2, "by_type": []},
+        "discipline": {"violations_count": 5, "by_type": []},
         "previous_focus": None,
     }
 
@@ -382,7 +382,7 @@ def _answer(**over: Any) -> DigestReviewAnswer:
         "headline": "Нью-Йорк: -2R",
         "worked": [],
         "cost_me": [{"claim": "Нью-Йорк -2.0R", "evidence_trade_ids": [1, 2], "numbers": []}],
-        "discipline": {"violations_count": 2, "r_cost": None, "top_violation": None},
+        "discipline": {"violations_count": 5, "r_cost": None, "top_violation": None},
         "emotions": [],
         "last_focus_review": None,
         "next_focus": None,
@@ -421,3 +421,79 @@ def test_grounding_rejects_a_focus_verdict_other_than_the_backend() -> None:
     review_ = {"focus": "x", "measured_result": "y", "verdict": "покращилось"}
     problems = grounding_problems(_answer(last_focus_review=review_), payload, [])
     assert "оцінка попереднього фокусу не збігається з розрахунком" in problems
+
+
+def test_grounding_rejects_a_flipped_sign() -> None:
+    answer = _answer(
+        cost_me=[{"claim": "Нью-Йорк +2.00R", "evidence_trade_ids": [1, 2], "numbers": []}]
+    )
+    assert "число не з вхідних даних: +2.00" in grounding_problems(answer, _payload(), [])
+
+
+def test_grounding_ignores_numbers_that_exist_only_as_ids() -> None:
+    payload = _payload()
+    payload["findings"][0]["evidence_trade_ids"] = [1, 2, 4321]
+    answer = _answer(headline="Нью-Йорк: 4321 угода")
+    assert "число не з вхідних даних: 4321" in grounding_problems(answer, payload, [])
+
+
+def test_grounding_integers_match_exactly_and_ranges_carry_no_sign() -> None:
+    assert grounding_problems(_answer(headline="Угод: 6"), _payload(), []) != []
+    payload = _payload() | {"period": {"label": "30.11–06.12.2026"}}
+    assert grounding_problems(_answer(headline="Тиждень 30.11–06.12: -2R"), payload, []) == []
+
+
+def test_a_stored_focus_with_a_bad_baseline_is_skipped(
+    client: TestClient, session: Session, week: list[Trade], set_now: Callable[..., None]
+) -> None:
+    created = digest(client)
+    row = session.get(Digest, created["id"])
+    assert row is not None
+    row.ai_review = {
+        "status": "ok",
+        "next_focus": {
+            "rule": "r",
+            "metric": "m",
+            "definition": {"dimension": "session", "key": "ny", "label": "x"},
+            "baseline": {"trades": 5, "sum_r": "None"},
+        },
+    }
+    session.commit()
+    set_now(NOW + timedelta(days=7))
+    nxt = digest(client, day="2026-11-16")
+    assert insights(client, nxt["id"])["previous_focus"] is None
+
+
+def test_grounding_accepts_whole_rounding_of_decimals_only() -> None:
+    payload = _payload() | {"totals": {"win_rate": "66.67", "sum_r": "-3.21", "trades": 4}}
+    ok = _answer(headline="Win rate 67%, -3R")
+    assert grounding_problems(ok, payload, []) == []
+    bad = _answer(headline="Win rate 66%, угод: 6")
+    problems = grounding_problems(bad, payload, [])
+    assert "число не з вхідних даних: 66" in problems
+    assert "число не з вхідних даних: 6" in problems
+
+
+def test_raw_keys_are_snake_case_only() -> None:
+    keys = raw_keys()
+    assert "max_reentries_per_idea" in keys
+    assert all("_" in k for k in keys)
+    answer = _answer(headline="Страх (fear) після стопу: -2R")
+    assert grounding_problems(answer, _payload(), keys) == []
+
+
+def test_account_view_has_no_focus_of_all_accounts(
+    app: FastAPI,
+    client: TestClient,
+    session: Session,
+    week: list[Trade],
+    usage_log: UsageLog,
+    set_now: Callable[..., None],
+) -> None:
+    created = digest(client)
+    use_model(app, FakeClient([model_reply(good_answer(insights(client, created["id"])))]))
+    assert review(client, created["id"]).json()["ai_review"]["status"] == "ok"
+    set_now(NOW + timedelta(days=7))
+    nxt = digest(client, day="2026-11-16")
+    assert insights(client, nxt["id"])["previous_focus"] is not None
+    assert insights(client, nxt["id"], week[0].account_id)["previous_focus"] is None

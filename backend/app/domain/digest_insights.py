@@ -72,6 +72,9 @@ class InsightTrade:
     emotion_after: str | None = None
     bias_alignment: str | None = None
     violations: tuple[str, ...] = ()
+    # The digest's own outcome (digest_metrics.outcome: breakeven threshold from rules.yaml,
+    # else the net P&L sign); None = judge by R (tests, old callers).
+    win: bool | None = None
 
 
 @dataclass(frozen=True)
@@ -393,6 +396,8 @@ def _avg(values: Sequence[Decimal]) -> Decimal | None:
 
 
 def _is_win(t: InsightTrade) -> bool:
+    if t.win is not None:
+        return t.win
     if t.r is not None:
         return t.r >= WIN_R
     return t.pnl_pct is not None and t.pnl_pct > 0
@@ -417,7 +422,10 @@ def _impact(group: Sequence[InsightTrade], rest: Sequence[InsightTrade]) -> Deci
     own = _r_values(group)
     if not own:
         return None
-    other = _avg(_r_values(rest))
+    other_rs = _r_values(rest)
+    if other_rs and len(other_rs) < MIN_GROUP:
+        return None  # comparing with 1-2 other trades is noise
+    other = _avg(other_rs)
     mean = _avg(own)
     if mean is None:  # pragma: no cover - own is non-empty
         return None
@@ -530,18 +538,19 @@ def _dimension_findings(dim: Dimension, inp: InsightInput) -> list[Finding]:
     keys: list[Key] = []
     for t in inp.current.trades:
         keys.extend(k for k in dim.keys(t) if k not in keys)
-    found = [f for f in (_group_finding(dim, k, inp) for k in keys) if f is not None]
-    if dim.binary and len(found) > 1:
-        # a yes/no split: the smaller side is the pattern (re-entries, violated trades)
-        return [min(found, key=lambda f: (f.trades, -f.score))]
-    return found
+    if dim.binary:
+        # a yes/no split: only the smaller side is the pattern (re-entries, violated trades);
+        # when it is too small the dimension says nothing (its mirror would dodge n >= 3)
+        current = inp.current.trades
+        keys = sorted(keys, key=lambda k: len(_members(dim, k, current)))[:1]
+    return [f for f in (_group_finding(dim, k, inp) for k in keys) if f is not None]
 
 
 # --- other findings and blocks ---------------------------------------------------------------
 
 
 def _execution(trades: Sequence[InsightTrade]) -> Execution:
-    winners = [t for t in trades if t.r is not None and t.r >= WIN_R]
+    winners = [t for t in trades if t.r is not None and _is_win(t)]
     with_mfe = [t for t in winners if t.mfe_r is not None]
     left = sum((max(ZERO, t.mfe_r - t.r) for t in with_mfe if t.mfe_r and t.r), ZERO)
     losers = [t for t in trades if t.r is not None and t.r <= -WIN_R]
@@ -568,7 +577,7 @@ def _mfe_finding(trades: Sequence[InsightTrade], execution: Execution, kind: str
     if n < MIN_GROUP or execution.mfe_left_r <= 0:
         return None
     impact = -execution.mfe_left_r * MFE_WEIGHT
-    ids = tuple(t.id for t in trades if t.r is not None and t.r >= WIN_R and t.mfe_r is not None)
+    ids = tuple(t.id for t in trades if t.r is not None and _is_win(t) and t.mfe_r is not None)
     return Finding(
         id="",
         kind="execution",
@@ -720,6 +729,16 @@ def _trend_finding(inp: InsightInput, trend: Trend) -> Finding | None:
 
 
 # --- focus -----------------------------------------------------------------------------------
+
+
+def group_totals(
+    dimension: str, key: Key, trades: Sequence[InsightTrade]
+) -> tuple[int, Decimal, tuple[int, ...]]:
+    """Trades, sum R and ids of one group in these trades (the focus baseline is the
+    current period only, also for a finding pooled over the lookback)."""
+    dim = _BY_NAME.get(dimension)
+    own = [] if dim is None else _members(dim, key, trades)
+    return len(own), sum(_r_values(own), ZERO), tuple(t.id for t in own)
 
 
 def measure_focus(focus: FocusDefinition, trades: Sequence[InsightTrade]) -> FocusReview:

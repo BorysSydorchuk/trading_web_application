@@ -21,12 +21,14 @@ from app.domain import digest_insights as di
 from app.errors import config_error
 from app.models import Trade
 from app.services import digest_insights as insights_service
-from app.services.ai.digest_review import JournalTexts, ReviewOutcome, build_payload
+from app.services.ai.digest_review import (
+    JournalTexts,
+    ReviewOutcome,
+    build_payload,
+    evidence_ids,
+)
 
 type Json = dict[str, Any]
-
-SESSION_KEYS = ("london", "premarket", "ny", "outside")
-MIN_RAW_KEY = 2
 
 
 @dataclass(frozen=True)
@@ -34,6 +36,7 @@ class ReviewInput:
     payload: Json
     raw_keys: tuple[str, ...]
     findings: dict[str, di.Finding]  # by id, for the next-focus definition
+    current: tuple[di.InsightTrade, ...]  # the period's trades, for the focus baseline
 
 
 def owner_rules(rules: RulesConfig) -> list[str]:
@@ -65,10 +68,10 @@ def raw_keys() -> tuple[str, ...]:
     for field in get_journal_fields().fields:
         for option in field.options:
             value = str(option.value)
-            if len(value) >= MIN_RAW_KEY and value.lower() != option.label.lower():
-                keys.add(value)
-    keys.update(SESSION_KEYS)
-    return tuple(sorted(keys))
+            keys.add(value)
+    # snake_case keys only: plain words (fear, calm, range…) are also the trader's own words
+    # and synonyms, so quoting his journal must not fail the check
+    return tuple(sorted(k for k in keys if "_" in k))
 
 
 def _journals(db: Session, ids: set[int]) -> list[JournalTexts]:
@@ -97,20 +100,20 @@ def review_input(db: Session, digest_id: int) -> ReviewInput:
         keys = raw_keys()
     except ConfigError as exc:
         raise config_error(exc) from exc
-    ids: set[int] = set()
-    for f in ctx.insights.findings:
-        ids.update(f.evidence_trade_ids)
-    payload = build_payload(data, rules, _journals(db, ids))
-    return ReviewInput(payload, keys, {f.id: f for f in ctx.insights.findings})
+    payload = build_payload(data, rules, [])
+    # journal texts of every trade the model may cite (findings, violation types, last focus)
+    payload["trades"] = build_payload(data, rules, _journals(db, evidence_ids(payload)))["trades"]
+    return ReviewInput(payload, keys, {f.id: f for f in ctx.insights.findings}, ctx.current)
 
 
-def _next_focus(outcome: ReviewOutcome, findings: dict[str, di.Finding]) -> Json | None:
+def _next_focus(outcome: ReviewOutcome, inp: ReviewInput) -> Json | None:
     focus = outcome.answer.next_focus
     if outcome.status != "ok" or focus is None:
         return None
-    finding = findings.get(focus.finding_id)
+    finding = inp.findings.get(focus.finding_id)
     if finding is None or finding.key is None:
         return None
+    trades, sum_r, _ids = di.group_totals(finding.dimension, finding.key, inp.current)
     return {
         "finding_id": focus.finding_id,
         "rule": focus.rule,
@@ -120,16 +123,17 @@ def _next_focus(outcome: ReviewOutcome, findings: dict[str, di.Finding]) -> Json
             "key": finding.key,
             "label": f"{finding.dimension_label} «{finding.key_label}»",
         },
-        "baseline": {"trades": finding.trades, "sum_r": str(finding.sum_r)},
+        # this period only (a pooled finding covers 4 weeks; the next week is measured alone)
+        "baseline": {"trades": trades, "sum_r": f"{sum_r:.2f}"},
     }
 
 
-def review_json(outcome: ReviewOutcome, findings: dict[str, di.Finding], now: datetime) -> Json:
+def review_json(outcome: ReviewOutcome, inp: ReviewInput, now: datetime) -> Json:
     return {
         "status": outcome.status,
         "answer": outcome.answer.model_dump(mode="json"),
         "problems": list(outcome.problems),
-        "next_focus": _next_focus(outcome, findings),
+        "next_focus": _next_focus(outcome, inp),
         "model": outcome.model,
         "created_at": now.isoformat().replace("+00:00", "Z"),
     }

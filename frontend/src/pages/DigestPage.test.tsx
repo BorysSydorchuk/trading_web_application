@@ -272,7 +272,8 @@ describe('DigestPage', () => {
     await user.click(await screen.findByRole('button', { name: uk.digests.ai.generate }))
     const section = aiSection()
     expect(await within(section).findByText(fixtureAnswer().headline)).toBeInTheDocument()
-    expect(within(section).getByRole('button', { name: uk.digests.ai.refresh })).toBeEnabled()
+    // the button stays pending until the insights refetch settles
+    expect(await within(section).findByRole('button', { name: uk.digests.ai.refresh })).toBeEnabled()
     await waitFor(() => expect(insightCalls).toBe(2))
     expect(within(section).queryByText(uk.digests.ai.empty)).not.toBeInTheDocument()
     expect(posted).toEqual([String(fixtureDigest().id)])
