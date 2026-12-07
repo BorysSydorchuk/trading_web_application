@@ -46,6 +46,16 @@ Classify every task at the start and write the tier next to it in `docs/STATUS.m
 - All tiers: the full suite at most twice per task; during work use `pytest <path> -k ...` and `npx vitest related <files>`. The last full `make check` must run on the final commit before merge: if review fixes come after a full run, spend the second full run after the fixes, not before. Never merge on targeted tests only (PM 2026-11-13). Exception (PM 2026-11-17): a docs-only merge (no code, config, tests or migrations changed) may skip the full `make check`; any other change still needs the full check on the final commit. One general `code-reviewer` by default; specialists only for L. Subagents get a short brief with only the files and PRD sections they need, not "read all docs". Owner live checks: guarded live-check scripts only for L milestones; for S/M give Borys 2-3 click steps.
 - Chat reports to Borys: max ~15 lines (what changed, what he must do, open questions). Details go to `docs/reports/`.
 
+## Batch workflow (owner 2026-12-07; replaces "full gate per fix")
+
+- Small fixes (tier S/M) go into one batch branch `batch/<YYYY-MM-DD>` (worktree `../WEB_application-batch-<date>`): max ~5 fixes or one working day.
+- Per fix: its own commit(s), targeted tests for that fix, lint + typecheck, `code-reviewer` on that fix's diff only.
+- Per batch: ONE full `make check` on the final batch commit (weekdays after 16:00 Brussels, gate timing rules above), then `git merge --no-ff` into `main`. Gate fails: find the culprit commit (`git bisect` or targeted reruns), fix or drop it, re-run the gate.
+- Own branch + own full gate (not batched): DB migrations; MT5/cTrader sync adapters and read-only guards; firm/personal limit logic; anything Borys marks «терміново» (blocks live trading); tier L work.
+- Docs-only changes still skip the gate.
+- One report per batch: the fixes with their review status, the gate result (`[gate] Mode` + counts), last line `main готовий до push: <sha>`.
+- This overrides the per-task «one full `make check` before merge» in Change tiers for batched fixes.
+
 ## How you work
 
 - Work **one milestone at a time**, in ROADMAP order. Do not start the next milestone until the current one passes its acceptance criteria.
@@ -74,7 +84,7 @@ Classify every task at the start and write the tier next to it in `docs/STATUS.m
 ## Git workflow
 
 - M0 and M1 live on `main`. From M2 on, one branch per topic: `m<N>/<topic>` (for example `m2/terminal-path-guard`), created from up-to-date `main`. Commit the topic's tasks there.
-- Merge a topic branch into `main` with `git merge --no-ff` only after code-reviewer APPROVE and a green `make check`.
+- Merge a topic branch into `main` with `git merge --no-ff` only after code-reviewer APPROVE and a green `make check` (a batch branch: every fix APPROVE + one green batch gate).
 - **Never push** (no `git push` of any branch, no force-push). Commit and merge locally only; Borys pushes himself. This overrides any push step in `.claude/rules/ecc/` or older notes.
 - Borys pushes, you never push. After every merge to `main`, end your message to Borys with exactly one line: `main готовий до push: <commit>`.
 - Each milestone report (`docs/reports/M<n>.md`) lists the milestone's commit range.
@@ -103,14 +113,3 @@ Classify every task at the start and write the tier next to it in `docs/STATUS.m
 - No feature creep: if you see a useful idea outside the milestone, add it to `docs/BACKLOG.md` and move on.
 - When ECC rules in .claude/rules/ecc/ conflict with CLAUDE.md, the Makefile or pyproject.toml, those win.
 - Errors must be visible: failed sync, failed transcription, failed AI call show a clear message in the UI and in `logs/`, never a silent failure.
-
-Process change:
-Batch workflow replaces "full gate per fix".
-
-- Group small fixes (tier S/M) into a batch branch (batch/<date>), max ~5 fixes or one working day.
-- Per fix: separate commit(s), targeted tests for that fix, lint/typecheck, code-reviewer on that fix's diff.
-- Per batch: ONE full gate on the final batch commit (after 16:00 on weekdays), then merge --no-ff into main. If the gate fails, find the culprit commit with git bisect or targeted reruns, fix or drop it, and re-run the gate.
-- Exceptions, own branch + own full gate: DB migrations, MT5/cTrader sync adapters and read-only guards, firm/personal limit logic, anything I mark «терміново» (blocks live trading).
-- Docs-only changes still skip the gate.
-- Report once per batch: list of fixes with their review status, the gate result, ending "main готовий до push: <sha>".
-  Apply this from now on: the bias-period fix and the digest AI redesign. The digest redesign is tier L, so it goes in its own branch with its own gate.
