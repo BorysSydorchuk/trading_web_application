@@ -1,0 +1,316 @@
+# ruff: noqa: RUF001 - Ukrainian labels
+"""Deterministic digest insight engine (owner spec 2026-12-07): golden dataset with planted
+patterns, small-n handling, pooling, bias per day, focus measurement."""
+
+from __future__ import annotations
+
+from datetime import date, timedelta
+from decimal import Decimal
+
+import pytest
+
+from app.domain.digest_insights import (
+    BiasMark,
+    FocusDefinition,
+    InsightInput,
+    InsightTrade,
+    Labels,
+    PeriodTrades,
+    bias_days,
+    build_insights,
+    confidence,
+    measure_focus,
+)
+
+D = Decimal
+MONDAY = date(2026, 11, 30)
+
+LABELS = Labels(
+    options={
+        "session": {"london": "Лондон", "premarket": "Премаркет", "ny": "Нью-Йорк"},
+        "emotion_before": {"calm": "Спокій", "revenge": "Помста", "fear": "Страх"},
+        "emotion_after": {"calm": "Спокій", "revenge": "Помста"},
+        "poi_types": {"fvg_h1": "FVG H1", "fvg_h4": "FVG H4", "fractal_h1": "Fractal H1"},
+        "entry_model": {"ifvg_m5": "IFVG M5", "qm_m5": "QM M5"},
+        "exit_reason": {"sl": "SL", "tp": "TP"},
+        "h1_context": {"flow": "Flow", "range": "Range"},
+        "h4_context": {"flow": "Flow", "range": "Range"},
+        "bias_alignment": {"aligned": "За біасом", "counter": "Проти біасу"},
+    },
+    violations={
+        "entry_session": "вхід поза дозволеною сесією",
+        "max_reentries_per_idea": "забагато перезаходів в ідею",
+    },
+)
+
+_ids = iter(range(1, 10_000))
+
+
+def trade(r: str | None, day_offset: int = 0, **kw: object) -> InsightTrade:
+    base: dict[str, object] = {
+        "id": next(_ids),
+        "account_id": 1,
+        "symbol": "EURUSD",
+        "direction": "buy",
+        "day": MONDAY + timedelta(days=day_offset),
+        "r": None if r is None else D(r),
+        "pnl_pct": None if r is None else D(r),
+    }
+    base.update(kw)
+    return InsightTrade(**base)  # type: ignore[arg-type]
+
+
+def golden_week() -> list[InsightTrade]:
+    """London wins, NY loses; 5 NY trades are revenge re-entries; 1 premarket violation;
+    3 GER40 trades with a large win (small group)."""
+    london = [
+        trade("1.5", i % 5, session="london", emotion_before="calm", symbol="EURUSD")
+        for i in range(6)
+    ]
+    ny = [trade("-1.0", 0, session="ny", emotion_before="calm", symbol="GBPUSD")]
+    ny += [
+        trade(
+            "-1.0",
+            i % 5,
+            session="ny",
+            emotion_before="revenge",
+            is_reentry=True,
+            symbol="GBPUSD",
+            violations=("max_reentries_per_idea",),
+        )
+        for i in range(5)
+    ]
+    premarket = [
+        trade("-1.0", 2, session="premarket", violations=("entry_session",), symbol="XAUUSD")
+    ]
+    ger = [trade("2.0", i, session="london", symbol="GER40") for i in range(3)]
+    return london + ny + premarket + ger
+
+
+def inp(trades: list[InsightTrade], **kw: object) -> InsightInput:
+    base: dict[str, object] = {
+        "kind": "weekly",
+        "current": PeriodTrades(label="30.11–06.12", trades=tuple(trades)),
+        "lookback": (),
+        "weeks": None,
+        "bias_marks": (),
+        "labels": LABELS,
+        "previous_focus": None,
+    }
+    base.update(kw)
+    return InsightInput(**base)  # type: ignore[arg-type]
+
+
+def find(insights, dimension_label: str, key_label: str):  # type: ignore[no-untyped-def]
+    for f in insights.all_findings:
+        if f.dimension_label == dimension_label and f.key_label == key_label:
+            return f
+    return None
+
+
+def test_golden_planted_patterns_are_found_in_order() -> None:
+    result = build_insights(inp(golden_week()))
+    ny = find(result, "Сесія", "Нью-Йорк")
+    reentry = find(result, "Перезахід", "Перезахід")
+    revenge = find(result, "Емоція до входу", "Помста")
+    assert ny is not None
+    assert ny.kind == "cost"
+    assert not ny.small
+    assert reentry is not None
+    assert reentry.kind == "cost"
+    assert revenge is not None
+    assert revenge.kind == "emotion"
+    assert not revenge.small
+    assert revenge.trades == 5
+    assert revenge.sum_r == D("-5.0")
+    # NY (6 trades, -6R) outranks the revenge pattern (5 trades) and both rank in the top 8.
+    top = [f.id for f in result.findings]
+    assert ny.id in top
+    assert revenge.id in top
+    assert ny.score > revenge.score
+    assert [f.score for f in result.all_findings] == sorted(
+        (f.score for f in result.all_findings), reverse=True
+    )
+
+
+def test_premarket_violation_shows_in_discipline() -> None:
+    result = build_insights(inp(golden_week()))
+    d = result.discipline
+    assert d.violations_count == 6
+    assert d.violated_trades == 6
+    assert d.violated_sum_r == D("-6.0")
+    labels = {row.label: row for row in d.by_type}
+    assert labels["вхід поза дозволеною сесією"].trades == 1
+    assert labels["забагато перезаходів в ідею"].sum_r == D("-5.0")
+    assert d.top_violation is not None
+    assert d.top_violation.label == "забагато перезаходів в ідею"
+
+
+def test_small_group_is_never_a_full_insight() -> None:
+    result = build_insights(inp(golden_week()))
+    ger = find(result, "Символ", "GER40")
+    assert ger is not None
+    assert ger.small
+    assert ger.trades == 3
+    assert ger.score == (abs(ger.impact_r) * confidence(3)).quantize(D("0.01"))
+    for f in result.all_findings:
+        assert f.small == (f.trades < 5 and not f.pooled)
+        assert f.trades >= 3 or f.pooled
+
+
+def test_groups_under_three_are_dropped_and_whole_scope_groups_skipped() -> None:
+    result = build_insights(inp(golden_week()))
+    assert find(result, "Символ", "XAUUSD") is None  # 1 trade
+    # every trade is a buy: a group equal to the whole scope says nothing
+    assert all(f.trades < len(golden_week()) for f in result.all_findings)
+
+
+def test_confidence_weights() -> None:
+    assert confidence(2) == 0
+    assert confidence(3) == confidence(4) == D("0.3")
+    assert confidence(5) == D(5) / D(8)
+    assert confidence(5) > confidence(4)
+
+
+def test_weekly_small_group_is_pooled_over_four_weeks() -> None:
+    week = [*golden_week(), trade("-1.0", 1, symbol="USDJPY", session="london")]
+    past = [
+        PeriodTrades(
+            label=f"w{i}",
+            trades=tuple(
+                [trade("-1.0", -7 * (i + 1), symbol="USDJPY") for _ in range(2)]
+                + [trade("1.0", -7 * (i + 1), symbol="EURUSD")]
+            ),
+        )
+        for i in range(3)
+    ]
+    result = build_insights(inp(week, lookback=tuple(reversed(past))))
+    usd = find(result, "Символ", "USDJPY")
+    assert usd is not None
+    assert usd.pooled
+    assert not usd.small
+    assert usd.trades == 7
+    assert usd.scope_label == "за 4 тижні"
+
+
+def test_monthly_is_not_pooled() -> None:
+    result = build_insights(
+        inp([*golden_week(), trade("-1.0", 1, symbol="USDJPY")], kind="monthly")
+    )
+    assert find(result, "Символ", "USDJPY") is None
+
+
+def test_no_raw_keys_in_labels_or_titles() -> None:
+    result = build_insights(inp(golden_week()))
+    raw = {"ny", "london", "revenge", "calm", "entry_session", "max_reentries_per_idea"}
+    for f in result.all_findings:
+        for text in (f.title, f.key_label, f.dimension_label):
+            words = set(text.replace("«", " ").replace("»", " ").split())
+            assert not (words & raw), text
+
+
+def test_bias_is_counted_per_day() -> None:
+    day = date(2026, 12, 1)
+    marks = [BiasMark(day, True)] * 4 + [BiasMark(day, True)] * 4  # 2 notes x 4 symbols
+    marks += [BiasMark(date(2026, 12, 2), True), BiasMark(date(2026, 12, 2), False)]
+    marks += [BiasMark(date(2026, 12, 3), False), BiasMark(date(2026, 12, 3), None)]
+    marks += [BiasMark(date(2026, 12, 4), None)]
+    days = bias_days(marks)
+    assert (days.days_with_bias, days.days_marked) == (4, 3)
+    assert (days.days_correct, days.days_wrong, days.days_mixed) == (1, 1, 1)
+
+
+def test_execution_mfe_and_losers() -> None:
+    trades = [
+        trade("2.0", mfe_r=D("3.0"), planned_rr=D("3.0")),
+        trade("1.0", mfe_r=D("2.5"), planned_rr=D("2.0")),
+        trade("1.0", mfe_r=D("1.5")),
+        trade("-1.0"),
+        trade("-0.5"),
+    ]
+    e = build_insights(inp(trades)).execution
+    assert e.winners_with_mfe == 3
+    assert e.mfe_left_r == D("3.0")
+    assert (e.losers_full_sl.trades, e.losers_full_sl.sum_r) == (1, D("-1.0"))
+    assert (e.losers_early.trades, e.losers_early.sum_r) == (1, D("-0.5"))
+    assert e.planned_rr.trades == 2
+    assert e.planned_rr.avg_planned_rr == D("2.5")
+
+
+def test_focus_measurement_and_verdicts() -> None:
+    focus = FocusDefinition(
+        dimension="session",
+        key="ny",
+        label="Сесія «Нью-Йорк»",
+        baseline_trades=6,
+        baseline_sum_r=D("-6.0"),
+        rule="Без входів у NY",
+        metric="угоди в NY і їхня сума R",
+    )
+    better = measure_focus(focus, [trade("-1.0", session="ny"), trade("1.0", session="london")])
+    assert (better.measured_trades, better.measured_sum_r, better.verdict) == (
+        1,
+        D("-1.0"),
+        "покращилось",
+    )
+    same = measure_focus(focus, [trade("-6.0", session="ny")])
+    assert same.verdict == "без змін"
+    worse = measure_focus(focus, [trade("-7.0", session="ny")])
+    assert worse.verdict == "гірше"
+
+
+def test_previous_focus_is_in_the_result() -> None:
+    focus = FocusDefinition(
+        dimension="emotion_before",
+        key="revenge",
+        label="Емоція до входу «Помста»",
+        baseline_trades=2,
+        baseline_sum_r=D("-2.0"),
+        rule="r",
+        metric="m",
+    )
+    result = build_insights(inp(golden_week(), previous_focus=focus))
+    assert result.previous_focus is not None
+    assert result.previous_focus.verdict == "гірше"  # -5R now vs -2R
+
+
+def test_trend_and_streaks() -> None:
+    past = [
+        PeriodTrades(
+            label=f"w{i}",
+            trades=(
+                trade("-1.0", -7 * (3 - i), session="ny"),
+                trade("2.0", -7 * (3 - i), session="london"),
+            ),
+        )
+        for i in range(3)
+    ]
+    result = build_insights(inp(golden_week(), lookback=tuple(past)))
+    assert [p.label for p in result.trend.periods] == ["w0", "w1", "w2", "30.11–06.12"]
+    ny = find(result, "Сесія", "Нью-Йорк")
+    assert ny is not None
+    assert ny.streak == 4
+
+
+def test_monthly_weeks_block() -> None:
+    weeks = (
+        PeriodTrades(label="02–08.11", trades=(trade("1.0"),)),
+        PeriodTrades(label="09–15.11", trades=(trade("-2.0", violations=("entry_session",)),)),
+    )
+    result = build_insights(inp(golden_week(), kind="monthly", weeks=weeks))
+    assert result.weeks is not None
+    assert [(w.label, w.trades, w.sum_r, w.violations) for w in result.weeks] == [
+        ("02–08.11", 1, D("1.0"), 0),
+        ("09–15.11", 1, D("-2.0"), 1),
+    ]
+
+
+def test_empty_period() -> None:
+    result = build_insights(inp([]))
+    assert result.findings == ()
+    assert result.discipline.violations_count == 0
+
+
+@pytest.mark.parametrize("count", [8])
+def test_top_findings_are_capped(count: int) -> None:
+    assert len(build_insights(inp(golden_week())).findings) <= count
