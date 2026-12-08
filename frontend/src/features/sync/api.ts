@@ -23,7 +23,16 @@ export interface SyncStatusRow {
   error_message: string | null
   server_offset_hours: number | null
   open_positions: number | null
+  /** Latest terminal watchdog action (UTC ISO), null when none; absent from an older API. */
+  terminal_restarted_at?: string | null
+  /** dead | unresponsive | empty_history = relaunched; skipped_not_ours | limit_reached = not. */
+  terminal_restart_reason?: string | null
 }
+
+/** Watchdog reasons that mean the terminal was actually relaunched. */
+export const RESTART_REASONS = ['dead', 'unresponsive', 'empty_history'] as const
+/** How long the status bar chip says «Термінал перезапущено». */
+export const RESTART_SHOWN_MS = 30 * 60_000
 
 export interface SyncStatusList {
   items: SyncStatusRow[]

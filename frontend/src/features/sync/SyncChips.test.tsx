@@ -63,6 +63,49 @@ describe('SyncChips: cTrader', () => {
   })
 })
 
+describe('SyncChips: terminal watchdog (2026-12-08)', () => {
+  const mt5 = (overrides: Partial<SyncStatusRow>) =>
+    row({
+      account_name: 'MT Acc',
+      state: 'ok',
+      error_code: null,
+      error_message: null,
+      last_success_utc: new Date().toISOString(),
+      ...overrides,
+    })
+
+  it('a relaunch in the last 30 minutes shows «Термінал перезапущено» and the reason in the details', async () => {
+    serve([mt5({ terminal_restarted_at: new Date().toISOString(), terminal_restart_reason: 'unresponsive' })], 'mt5')
+    const { user } = renderWithProviders(<SyncChips />)
+    const chip = await screen.findByRole('button', { name: new RegExp(uk.sync.terminalRestarted) })
+    await user.click(chip)
+    const details = await screen.findByRole('dialog')
+    expect(within(details).getByText(uk.sync.terminalRestartReason.unresponsive)).toBeInTheDocument()
+  })
+
+  it('an old relaunch or a skipped one is not shown on the chip', async () => {
+    serve(
+      [
+        mt5({ terminal_restarted_at: '2026-01-01T10:00:00Z', terminal_restart_reason: 'dead' }),
+        mt5({
+          account_id: 3,
+          account_name: 'MT Two',
+          terminal_restarted_at: new Date().toISOString(),
+          terminal_restart_reason: 'skipped_not_ours',
+        }),
+      ],
+      'mt5',
+    )
+    renderWithProviders(<SyncChips />)
+    await screen.findByRole('button', { name: /MT Acc/ })
+    expect(screen.queryByRole('button', { name: new RegExp(uk.sync.terminalRestarted) })).not.toBeInTheDocument()
+  })
+
+  it('sl_lookup_pending has its own warning text', () => {
+    expect(syncErrorText('sl_lookup_pending', 'mt5')).toBe(uk.sync.errors.sl_lookup_pending)
+  })
+})
+
 describe('syncErrorText', () => {
   const WORKER_CODES = [
     'not_configured', 'token_expired', 'token_invalid', 'token_store_failed', 'not_authorized', 'client_auth_failed',
