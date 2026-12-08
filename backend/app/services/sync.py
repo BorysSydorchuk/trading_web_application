@@ -11,6 +11,9 @@
    are stored with their canonical name; broker names stay in `trades.broker_symbol` and
    `symbol_specs.symbol` (M5-08). Then the FX quotes and MT5 loss checks of cross-currency
    specs (`app.services.fx_sync`, M5-09; failures are warnings, never fail the cycle).
+   An opening-order lookup the terminal answers with an error (e.g. -2) skips that trade's
+   order SL and is retried next cycle (`app.services.sl_pending`); the sync stays ok with the
+   warning code ``sl_lookup_pending``.
 3. Write phase, one transaction: account balance/offset, symbol specs, FX rates and checks
    (their loss per tick feeds the risk of cross-currency trades), trades (upsert by
    account + position_id; journal fields never touched), exit deals (upsert by account +
@@ -74,6 +77,16 @@ from app.services.excursions import (
 )
 from app.services.excursions import Fetched as ExcursionFetched
 from app.services.fx_sync import FxFetched, fetch_fx, write_fx
+from app.services.sl_pending import (
+    SL_LOOKUP_PENDING,
+    FailedLookup,
+    SlPendingStore,
+    failed_message,
+    read_opening_orders,
+    read_retry_positions,
+    retry_positions,
+    save_pending,
+)
 from app.services.starting_balance_suggestion import FirstDeposit, read_history_deposit
 from app.services.trade_writer import (
     TradeBatch,
@@ -132,6 +145,10 @@ class Fetched:
     # ``first_deposit`` is the answer, None = no deposit in the history).
     deposit_checked: bool = False
     first_deposit: FirstDeposit | None = None
+    # Opening-order lookups that failed for one trade (retried next sync), and positions
+    # whose lookup is settled (answered, or no entry deal to look up).
+    sl_failed: tuple[FailedLookup, ...] = ()
+    sl_settled: frozenset[int] = frozenset()
 
 
 # A terminal the worker has just started answers history/positions calls with empty lists
@@ -330,6 +347,7 @@ def fetch(
     *,
     read_first_deposit: bool = False,
     open_pids: Collection[int] = (),
+    retry_pids: Collection[int] = (),
     pause: Callable[[float], None] = monotonic_time.sleep,
 ) -> Fetched:
     """Everything the write phase needs, read while connected. Raises `Mt5Error`.
@@ -341,6 +359,8 @@ def fetch(
     ``excursions``: trades whose MAE/MFE price series is read last (never raises, M8-16).
     ``read_first_deposit``: also read the full deal history for the starting balance
     suggestion (never raises; a failure leaves ``deposit_checked`` False).
+    ``retry_pids``: positions whose opening-order lookup failed before; read by position id
+    (no time window) and looked up again.
     """
     with connected(
         source, account.terminal_path or "", account.login, password, account.server
@@ -352,17 +372,18 @@ def fetch(
         lo, hi = server_epoch_range(window_from, now, conversion)
         ensure_terminal_ready(source, lo, hi, balance=info.balance, pause=pause)
         read = read_trading(source, lo, hi, open_pids, pause=pause)
-        by_ticket, positions, pids = read.by_ticket, read.positions, read.pids
+        retried = read_retry_positions(source, set(retry_pids) - read.pids)
+        own_deals = {**read.own, **retried}
+        by_ticket, positions, pids = read.by_ticket, read.positions, read.pids | set(retried)
 
-        orders: dict[int, RawOrder] = {}
+        opening: dict[int, int] = {}
         for pid in sorted(pids):
-            own = read.own[pid]
+            own = own_deals[pid]
             by_ticket.update((d.ticket, d) for d in own)
             entries = sorted((d for d in own if _is_entry(d)), key=lambda d: (d.time, d.ticket))
-            if entries and entries[0].order not in orders:
-                order = source.opening_order(entries[0].order)
-                if order is not None:
-                    orders[order.ticket] = order
+            if entries:
+                opening[pid] = entries[0].order
+        lookups = read_opening_orders(source, account.id, opening)
 
         for symbol in sorted({d.symbol for d in by_ticket.values() if _is_trade_deal(d)}):
             if symbol not in specs:
@@ -391,7 +412,7 @@ def fetch(
         window_from=window_from,
         specs=specs,
         deals=sorted(by_ticket.values(), key=lambda d: (d.time, d.ticket)),
-        orders=orders,
+        orders=lookups.orders,
         positions=positions,
         position_ids=pids,
         unconfirmed_closes=read.unconfirmed,
@@ -399,6 +420,8 @@ def fetch(
         excursions=found,
         deposit_checked=checked,
         first_deposit=deposit,
+        sl_failed=lookups.failed,
+        sl_settled=lookups.answered | (pids - opening.keys()),
     )
 
 
@@ -567,6 +590,19 @@ def skipped_message(skipped: list[SkippedPosition]) -> str:
     return f"{len(skipped)} positions skipped: {details}"
 
 
+def warning_of(counters: Counters, fetched: Fetched) -> tuple[str, str] | None:
+    """(code, message) of a successful sync that needs attention, else None."""
+    parts: list[str] = []
+    code = None
+    if counters.skipped:
+        code = POSITIONS_SKIPPED
+        parts.append(skipped_message(counters.skipped))
+    if fetched.sl_failed:
+        code = code or SL_LOOKUP_PENDING
+        parts.append(failed_message(fetched.sl_failed))
+    return None if code is None else (code, _short("; ".join(parts)))
+
+
 def _short(text: str) -> str:
     return text if len(text) <= MAX_ERROR_MESSAGE else text[: MAX_ERROR_MESSAGE - 1] + "…"
 
@@ -582,6 +618,7 @@ def sync_account(
     symbols: SymbolsConfig | None = None,
     positions_sink: PositionsSink | None = None,
     deposit_sink: DepositSink | None = None,
+    sl_pending: SlPendingStore | None = None,
     pause: Callable[[float], None] = monotonic_time.sleep,
 ) -> SyncLog:
     """One sync cycle for one account; never raises for MT5/data errors (see module doc).
@@ -590,6 +627,8 @@ def sync_account(
     ``positions_sink`` gets the open positions after a successful sync (M8-10b).
     ``deposit_sink``: when set, the full deal history is read and its first deposit goes
     there after a successful sync (starting balance suggestion).
+    ``sl_pending``: positions whose SL lookup failed are kept there and retried (None: the
+    failure is still only a warning, but nothing is retried).
     ``pause``: wait between history re-reads of a terminal not ready yet (tests: no-op).
     Commits. Returns the completed sync_log row (``ok`` True or False).
     """
@@ -614,6 +653,7 @@ def sync_account(
         window_from = history_window_start(session, account_id, rules.sync, now_utc)
         targets = excursion_targets(session, account_id, now_utc)
         open_pids = open_position_ids(session, account_id)
+        retry = retry_positions(session, account_id, sl_pending)
         session.commit()  # no transaction left idle through the MT5 reads and pauses
         args = (source, account, password, rules, now_utc, window_from, config)
         fetched = fetch(
@@ -621,6 +661,7 @@ def sync_account(
             excursions=targets,
             read_first_deposit=deposit_sink is not None,
             open_pids=open_pids,
+            retry_pids=retry,
             pause=pause,
         )
         counters = write(session, account, fetched, rules, now_utc, config)
@@ -640,10 +681,10 @@ def sync_account(
                 len(fetched.unconfirmed_closes),
                 ", ".join(str(pid) for pid in sorted(fetched.unconfirmed_closes)),
             )
-        if counters.skipped:
+        warning = warning_of(counters, fetched)
+        if warning is not None:
             # A successful sync with a warning: shown as `warning` in the sync status.
-            log.error_code = POSITIONS_SKIPPED
-            log.error_message = _short(skipped_message(counters.skipped))
+            log.error_code, log.error_message = warning
         session.commit()
         logger.info(
             "Account %s synced: %s deals, %s new, %s updated trades, %s open, %s symbols%s",
@@ -655,6 +696,7 @@ def sync_account(
             counters.symbols_synced,
             f", {len(counters.skipped)} positions skipped" if counters.skipped else "",
         )
+        save_pending(sl_pending, account_id, retry, fetched.sl_settled, fetched.sl_failed)
         _store_excursions(session, account_id, fetched, now_utc)
         _sink_positions(positions_sink, account_id, fetched, now_utc)
         _sink_deposit(deposit_sink, account_id, fetched, now_utc)

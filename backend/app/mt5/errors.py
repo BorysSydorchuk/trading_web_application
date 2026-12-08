@@ -48,6 +48,17 @@ TRANSIENT_CODES = frozenset(
 )
 # "Nothing there" answers: an optional read returns None / an empty list.
 EMPTY_CODES = frozenset({RES_S_OK, RES_E_NOT_FOUND})
+# The IPC link to the terminal failed: the connection is broken, not one call's answer.
+IPC_CODES = frozenset(
+    {
+        RES_E_INTERNAL_FAIL,
+        RES_E_INTERNAL_FAIL_SEND,
+        RES_E_INTERNAL_FAIL_RECEIVE,
+        RES_E_INTERNAL_FAIL_INIT,
+        RES_E_INTERNAL_FAIL_CONNECT,
+        RES_E_INTERNAL_FAIL_TIMEOUT,
+    }
+)
 _START_CODES = frozenset(
     {
         RES_E_FAIL,
@@ -111,3 +122,14 @@ def error_from_last_error(
         kind = Mt5ErrorCode.TERMINAL_NOT_FOUND if not_found else Mt5ErrorCode.TERMINAL_START_FAILED
     text = f"{during} failed: {message} (MT5 {code})"
     return Mt5Error(kind, text, mt5_code=code, secrets=secrets)
+
+
+def is_single_call_failure(exc: Mt5Error) -> bool:
+    """The terminal answered this one call with an error (e.g. -2 «Invalid params») while the
+    connection works. Timeouts, IPC failures, "not connected" and a raising module are not
+    (they carry no MT5 result code or an IPC one)."""
+    return (
+        exc.code is Mt5ErrorCode.MT5_ERROR
+        and exc.mt5_code is not None
+        and exc.mt5_code not in IPC_CODES
+    )
