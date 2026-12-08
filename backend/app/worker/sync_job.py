@@ -2,7 +2,9 @@
 
 Cadence per account comes from config/rules.yaml `sync` (60 s in trading hours, 15 min
 otherwise) measured from the account's last attempt. Accounts are isolated: one failure is
-recorded in its sync_log row and logged, the others still run.
+recorded in its sync_log row and logged, the others still run. After each attempt the
+terminal watchdog (real terminals only) may relaunch that account's terminal; it never
+raises into this loop.
 """
 
 from __future__ import annotations
@@ -22,7 +24,7 @@ from app.config_files import ConfigError, get_rules
 from app.config_files.firms import FirmsConfig, get_firms_config
 from app.config_files.rules import RulesConfig
 from app.config_files.symbols import SymbolsConfig, get_symbols_config
-from app.models import Account
+from app.models import Account, SyncLog
 from app.models.enums import AccountPlatform, AccountStatus
 from app.mt5.fixture import FixtureMt5Source
 from app.mt5.real import RealMt5Source
@@ -30,6 +32,7 @@ from app.mt5.source import Mt5Source
 from app.mt5.types import RawPosition
 from app.services import open_positions_snapshot
 from app.services import starting_balance_suggestion as suggestion
+from app.services.sl_pending import SlPendingStore
 from app.services.symbol_map import apply_symbol_map
 from app.services.sync import (
     DepositSink,
@@ -39,6 +42,8 @@ from app.services.sync import (
     sync_account,
 )
 from app.system.terminals import terminal_windows
+from app.system.win32 import native_processes
+from app.worker.terminal_watchdog import TerminalWatchdog, Watchdog
 
 logger = logging.getLogger(__name__)
 
@@ -47,10 +52,22 @@ SYNC_JOB_INTERVAL_S = 60
 FIXTURE_PREFIX = "fixture:"
 
 
+def uses_real_terminals(settings: Settings) -> bool:
+    return settings.mt5_source.strip().lower() in ("", "real")
+
+
+def make_watchdog(settings: Settings) -> Watchdog | None:
+    """The terminal watchdog for real terminals on Windows; None otherwise."""
+    if not uses_real_terminals(settings):
+        return None
+    procs = native_processes()
+    return None if procs is None else TerminalWatchdog(settings.data_dir, procs)
+
+
 def make_source(settings: Settings) -> Mt5Source:
     """`MT5_SOURCE`: "real" (default) or "fixture:<path>" (relative to the repo root)."""
     spec = settings.mt5_source.strip()
-    if spec.lower() in ("", "real"):
+    if uses_real_terminals(settings):
         # M8-12: terminals the worker starts run with hidden windows.
         return RealMt5Source(windows=terminal_windows(settings.data_dir))
     if spec.lower().startswith(FIXTURE_PREFIX):
@@ -105,6 +122,8 @@ def run_sync_cycle(
     lock: threading.Lock | None = None,
     snapshot_path: Path | None = None,
     suggestions_path: Path | None = None,
+    sl_pending: SlPendingStore | None = None,
+    watchdog: Watchdog | None = None,
 ) -> list[int]:
     """Re-apply the symbol map, then sync every due active account sequentially. Returns
     the ids of synced accounts. A broken rules.yaml, symbols.yaml or firms.yaml, or a symbol
@@ -119,6 +138,9 @@ def run_sync_cycle(
 
     ``suggestions_path``: accounts without an entry in this file (starting balance
     suggestion) also read their full deal history once; None = never.
+
+    ``sl_pending``: failed SL lookups are retried from there (`app.services.sl_pending`).
+    ``watchdog``: called with each account's finished attempt (`terminal_watchdog`).
     """
     try:
         rules = rules_getter()
@@ -133,7 +155,16 @@ def run_sync_cycle(
     with lock if lock is not None else nullcontext():
         sink = snapshot_sink(snapshot_path) if snapshot_path is not None else None
         deposits = _DepositTarget(suggestions_path) if suggestions_path is not None else None
-        return _sync_due_accounts(session_factory, source, rules, symbols, now, sink, deposits)
+        return _sync_due_accounts(
+            session_factory,
+            source,
+            rules,
+            symbols,
+            now,
+            sink,
+            deposits,
+            _AfterSync(sl_pending, watchdog),
+        )
 
 
 def snapshot_sink(path: Path) -> PositionsSink:
@@ -165,6 +196,24 @@ def deposit_sink(path: Path) -> DepositSink:
     return sink
 
 
+class _AfterSync:
+    """Per-cycle extras of the sync loop: SL retry store and the terminal watchdog."""
+
+    def __init__(self, sl_pending: SlPendingStore | None, watchdog: Watchdog | None) -> None:
+        self.sl_pending = sl_pending
+        self._watchdog = watchdog
+
+    def watch(
+        self, session: Session, account: Account, log: SyncLog, source: Mt5Source, at: datetime
+    ) -> None:
+        if self._watchdog is None:
+            return
+        try:
+            self._watchdog.after_sync(session, account, log, source, at)
+        except Exception:  # the watchdog logs its own errors; this is the last guard
+            logger.exception("Terminal watchdog failed for account %s; continuing", account.id)
+
+
 def _sync_due_accounts(
     session_factory: sessionmaker[Session],
     source: Mt5Source,
@@ -173,7 +222,9 @@ def _sync_due_accounts(
     now: Callable[[], datetime],
     sink: PositionsSink | None = None,
     deposits: _DepositTarget | None = None,
+    after: _AfterSync | None = None,
 ) -> list[int]:
+    extras = after if after is not None else _AfterSync(None, None)
     with session_factory() as session:
         account_ids = list(
             session.scalars(
@@ -195,7 +246,7 @@ def _sync_due_accounts(
                 started = now()
                 if not is_due(session, account_id, rules, started):
                     continue
-                sync_account(
+                log = sync_account(
                     session,
                     account,
                     source,
@@ -204,8 +255,10 @@ def _sync_due_accounts(
                     symbols=symbols,
                     positions_sink=sink,
                     deposit_sink=deposits.sink_for(account_id) if deposits else None,
+                    sl_pending=extras.sl_pending,
                 )
                 synced.append(account_id)
+                extras.watch(session, account, log, source, started)
         except Exception:
             # sync_account records MT5/data errors itself; this catches e.g. a DB outage.
             logger.exception("MT5 sync of account %s failed; continuing with the next", account_id)

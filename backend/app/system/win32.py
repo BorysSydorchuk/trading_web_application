@@ -1,4 +1,5 @@
-"""Thin ctypes layer over the Win32 calls M8-12 needs (no new dependency).
+"""Thin ctypes layer over the Win32 calls M8-12 and the terminal watchdog need (no new
+dependency).
 
 Only the functions below touch Win32; everything else in ``app.system`` takes a ``Win32``
 object so tests can pass a fake. On non-Windows platforms ``native()`` returns None.
@@ -39,6 +40,20 @@ class Win32(Protocol):
     def show(self, hwnd: int, command: int) -> None: ...
 
 
+class ProcessControl(Protocol):
+    """Terminal watchdog (2026-12-08): list and stop terminal processes at one path.
+
+    ``terminate`` stops exactly ``proc`` (PID + creation time, so a reused PID is never hit);
+    the watchdog only calls it for terminals the app started itself (mt5_terminals.json).
+    """
+
+    def processes_of(self, exe: Path) -> set[ProcessId]: ...
+
+    def alive(self, proc: ProcessId) -> bool: ...
+
+    def terminate(self, proc: ProcessId) -> bool: ...
+
+
 def _same_path(a: str, b: Path) -> bool:
     try:
         return Path(a).resolve() == b.resolve()
@@ -53,6 +68,8 @@ if sys.platform == "win32":
     _u32 = ctypes.WinDLL("user32", use_last_error=True)
     _TH32CS_SNAPPROCESS = 0x00000002
     _PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+    _PROCESS_TERMINATE = 0x0001
+    _TERMINATED_EXIT_CODE = 1
     _STILL_ACTIVE = 259
     _GW_OWNER = 4
 
@@ -86,6 +103,7 @@ if sys.platform == "win32":
     _proto(_k32.OpenProcess, wintypes.HANDLE, wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
     _proto(_k32.CloseHandle, wintypes.BOOL, wintypes.HANDLE)
     _proto(_k32.GetExitCodeProcess, wintypes.BOOL, wintypes.HANDLE, _DWORD_PTR)
+    _proto(_k32.TerminateProcess, wintypes.BOOL, wintypes.HANDLE, wintypes.UINT)
     _proto(
         _k32.GetProcessTimes,
         wintypes.BOOL,
@@ -142,15 +160,36 @@ if sys.platform == "win32":
                     code.value != _STILL_ACTIVE
                 ):
                     return None
-                times = [wintypes.FILETIME() for _ in range(4)]
-                if not _k32.GetProcessTimes(handle, *(ctypes.byref(t) for t in times)):
+                created = self._created(handle)
+                if created is None:
                     return None
-                created = (int(times[0].dwHighDateTime) << 32) | int(times[0].dwLowDateTime)
                 size = wintypes.DWORD(32768)
                 buf = ctypes.create_unicode_buffer(size.value)
                 if not _k32.QueryFullProcessImageNameW(handle, 0, buf, ctypes.byref(size)):
                     return None
                 return buf.value, created
+            finally:
+                _k32.CloseHandle(handle)
+
+        @staticmethod
+        def _created(handle: Any) -> int | None:
+            times = [wintypes.FILETIME() for _ in range(4)]
+            if not _k32.GetProcessTimes(handle, *(ctypes.byref(t) for t in times)):
+                return None
+            return (int(times[0].dwHighDateTime) << 32) | int(times[0].dwLowDateTime)
+
+        def terminate(self, proc: ProcessId) -> bool:
+            """Stop exactly ``proc``; False when it is gone, reused or cannot be stopped."""
+            access = _PROCESS_TERMINATE | _PROCESS_QUERY_LIMITED_INFORMATION
+            handle = _k32.OpenProcess(access, False, proc.pid)
+            if not handle:
+                error = ctypes.get_last_error()
+                logger.warning("Process %s not opened to stop it (error %s)", proc.pid, error)
+                return False
+            try:
+                if self._created(handle) != proc.created:
+                    return False  # the PID now belongs to another process
+                return bool(_k32.TerminateProcess(handle, _TERMINATED_EXIT_CODE))
             finally:
                 _k32.CloseHandle(handle)
 
@@ -195,6 +234,13 @@ if sys.platform == "win32":
 
 def native() -> Win32 | None:
     """The real Win32 layer on Windows, None elsewhere (the features are then no-ops)."""
+    if sys.platform != "win32":
+        return None
+    return NativeWin32()
+
+
+def native_processes() -> ProcessControl | None:
+    """Process list + stop on Windows (terminal watchdog), None elsewhere."""
     if sys.platform != "win32":
         return None
     return NativeWin32()

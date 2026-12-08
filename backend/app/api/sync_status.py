@@ -11,6 +11,7 @@ from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.orm import Session
 
+from app.config import get_settings
 from app.config_files import ConfigError, config_not_applied, get_rules
 from app.ctrader.errors import CtraderErrorCode
 from app.db import get_db
@@ -19,6 +20,7 @@ from app.models import Account, SyncLog
 from app.models.enums import AccountStatus
 from app.mt5.errors import Mt5ErrorCode
 from app.schemas.sync_status import AccountSyncStatus, SyncState, SyncStatusList
+from app.services.terminal_restarts import RestartEvent, latest_events
 
 logger = logging.getLogger(__name__)
 
@@ -36,6 +38,11 @@ _RETRYING_CODES = frozenset(
 def utc_now() -> datetime:
     """Dependency so tests can pin the clock."""
     return datetime.now(UTC)
+
+
+def terminal_restart_events() -> dict[int, RestartEvent]:
+    """Dependency: the terminal watchdog's latest event per account (DATA_DIR file)."""
+    return latest_events(get_settings().data_dir)
 
 
 def expected_interval(at: datetime) -> timedelta:
@@ -79,7 +86,11 @@ def sync_state(latest: SyncLog | None, now: datetime) -> SyncState:
 
 
 @router.get("/status", response_model=SyncStatusList)
-def sync_status(db: Session = Depends(get_db), now: datetime = Depends(utc_now)) -> SyncStatusList:
+def sync_status(
+    db: Session = Depends(get_db),
+    now: datetime = Depends(utc_now),
+    restarts: dict[int, RestartEvent] = Depends(terminal_restart_events),
+) -> SyncStatusList:
     accounts = db.scalars(
         select(Account)
         .where(Account.status == AccountStatus.ACTIVE.value)
@@ -112,6 +123,7 @@ def sync_status(db: Session = Depends(get_db), now: datetime = Depends(utc_now))
         success = last_ok.get(account.id)
         # Error details of a failed attempt or of a successful one with a warning.
         failed = row is not None and row.ok is not None and row.error_code is not None
+        restart = restarts.get(account.id)
         items.append(
             AccountSyncStatus(
                 account_id=account.id,
@@ -124,6 +136,8 @@ def sync_status(db: Session = Depends(get_db), now: datetime = Depends(utc_now))
                 server_offset_hours=account.server_offset_hours,
                 # Only a successful sync knows the positions; a running row has no count yet.
                 open_positions=success.open_positions if success is not None else 0,
+                terminal_restarted_at=restart.at if restart is not None else None,
+                terminal_restart_reason=restart.reason.value if restart is not None else None,
             )
         )
     return SyncStatusList(items=items, config_not_applied=config_not_applied())
