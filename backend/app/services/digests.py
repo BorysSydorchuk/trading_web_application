@@ -559,7 +559,7 @@ def store_ai_review(
 
     The stale mark is cleared only when it predates the request: a recompute during the
     (slow) AI call means the review was written on old numbers. A review that failed the
-    grounding check keeps the stored next focus of an earlier ``ok`` review, so next
+    grounding check keeps the stored next focus (also after repeated failures), so next
     period's focus measurement is not lost by a failed refresh.
     """
     digest = _get_or_404(db, digest_id)
@@ -568,7 +568,6 @@ def store_ai_review(
         review.get("status") != "ok"
         and review.get("next_focus") is None
         and isinstance(stored, dict)
-        and stored.get("status") == "ok"
         and stored.get("next_focus") is not None
     ):
         review = {**review, "next_focus": stored["next_focus"]}

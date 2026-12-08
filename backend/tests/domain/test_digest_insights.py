@@ -383,6 +383,11 @@ def test_focus_on_an_unknown_dimension_is_not_measured() -> None:
     assert (review.measured_trades, review.verdict) == (0, "не виміряно")
 
 
+def test_focus_group_traded_without_r_is_not_measured() -> None:
+    review = measure_focus(NY_FOCUS, [trade(None, session="ny")])
+    assert (review.measured_trades, review.verdict) == (1, "не виміряно")
+
+
 def test_group_size_and_confidence_count_trades_with_r_only() -> None:
     # 5 NY trades but only 1 with R: no finding built on one R value
     trades = [trade("1.0", session="london") for _ in range(6)]

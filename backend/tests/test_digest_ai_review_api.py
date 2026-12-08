@@ -550,6 +550,11 @@ def test_failed_refresh_keeps_the_stored_next_focus(
     assert stored["status"] == "failed_grounding"
     assert stored["next_focus"] == focus
 
+    use_model(app, FakeClient([model_reply(good_answer(data, headline="Тиждень: 8.88R"))]))
+    again = review(client, created["id"]).json()["ai_review"]
+    assert again["status"] == "failed_grounding"
+    assert again["next_focus"] == focus  # a second failed refresh keeps it too
+
 
 def test_stale_mark_set_during_the_call_is_kept(
     client: TestClient, session: Session, week: list[Trade]
@@ -619,10 +624,32 @@ def test_discipline_cost_and_top_violation_must_be_the_backend_values() -> None:
     }
     good = {"violations_count": 5, "r_cost": "-5.00R", "top_violation": "вхід поза сесією (3)"}
     assert grounding_problems(_answer(discipline=good), payload, []) == []
+    noted = {"violations_count": 5, "r_cost": "-5.00R (3 угоди)", "top_violation": None}
+    assert grounding_problems(_answer(discipline=noted), payload, []) == []
+    unsigned = {"violations_count": 5, "r_cost": "5.00R", "top_violation": None}
+    assert "ціна порушень не збігається з розрахунком" in grounding_problems(
+        _answer(discipline=unsigned), payload, []
+    )
     bad = {"violations_count": 5, "r_cost": "+3.00R", "top_violation": "перезахід"}
     problems = grounding_problems(_answer(discipline=bad), payload, [])
     assert "ціна порушень не збігається з розрахунком" in problems
     assert "головне порушення не збігається з розрахунком" in problems
+
+
+def test_positive_violation_cost_may_be_written_without_plus() -> None:
+    payload = _payload()
+    payload["discipline"] = {
+        "violations_count": 5,
+        "violated_sum_r": "3.69",
+        "top_violation": None,
+        "by_type": [],
+    }
+    ok = {"violations_count": 5, "r_cost": "3.69R", "top_violation": None}
+    assert grounding_problems(_answer(discipline=ok), payload, []) == []
+    flipped = {"violations_count": 5, "r_cost": "-3.69R", "top_violation": None}
+    assert "ціна порушень не збігається з розрахунком" in grounding_problems(
+        _answer(discipline=flipped), payload, []
+    )
 
 
 def test_money_in_the_answer_fails_grounding() -> None:

@@ -630,6 +630,8 @@ def measure_focus(focus: FocusDefinition, trades: Sequence[InsightTrade]) -> Foc
         verdict = "не виміряно"  # the dimension was renamed or removed
     elif not own:
         verdict = "без угод"  # no trades of the group: not a measured improvement
+    elif not _r_values(own):
+        verdict = "не виміряно"  # traded, but no trade has R
     elif measured > focus.baseline_sum_r + FOCUS_TOLERANCE:
         verdict = "покращилось"
     elif measured < focus.baseline_sum_r - FOCUS_TOLERANCE:

@@ -355,9 +355,11 @@ def _discipline_problems(answer: DisciplineAnswer, discipline: Mapping[str, Any]
     if answer.violations_count != discipline["violations_count"]:
         problems.append("кількість порушень не збігається з розрахунком")
     if answer.r_cost is not None:
-        cost = {Decimal(discipline["violated_sum_r"])}
-        written = _numbers(answer.r_cost)
-        if not written or not all((w.sign or not w.value) and _grounded(w, cost) for w in written):
+        cost = Decimal(discipline["violated_sum_r"])
+        # the first number is the cost (a note like «(3 угоди)» may follow); a loss needs
+        # its minus, a gain may be written without «+» (num() gives "3.69")
+        first = next(iter(_numbers(answer.r_cost)), None)
+        if first is None or not _grounded(first, {cost}) or (cost < 0 and first.sign != "-"):
             problems.append("ціна порушень не збігається з розрахунком")
     if answer.top_violation is not None:
         top = discipline.get("top_violation")
