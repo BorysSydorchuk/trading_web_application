@@ -159,7 +159,7 @@ So a `skipped_not_ours` / `limit_reached` event never hides a real relaunch duri
   - `empty_history`: the terminal stayed `terminal_loading` / `terminal_not_ready` for more than 3 attempts in a row while the DB has trades for the account; stopped and restarted as above.
   - `skipped_not_ours`: a restart was due but the running terminal was not started by the app (the owner opened it); nothing was stopped.
   - `limit_reached`: a restart was due but was not done: 3 relaunches that stopped a process already happened in the last hour, or the watchdog state was unreadable (that cycle) / corrupt (one hour after it was quarantined to `terminal_watchdog.json.bad`).
-  - `stop_failed` (review round 3): a relaunch was due and used the 3/hour budget, but the process did not stop; the connection was not reset (the hung call keeps blocking until the worker restarts).
+  - `stop_failed` (review round 3): a relaunch was due (used the 3/hour budget) but the process did not stop, or a `dead` reset found the terminal gone while its MT5 call still runs (not counted); the connection was not reset (the hung call keeps blocking until the worker restarts).
   `dead`, `unresponsive`, `empty_history` mean «Термінал перезапущено»; the other three mean a restart was needed but not done.
 
 ### Trades

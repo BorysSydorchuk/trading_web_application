@@ -189,3 +189,18 @@ before the merge:
   system). Frontend sync 27 passed. ruff, mypy, tsc clean.
 - To BACKLOG (LOW): `.bad` copy overwritten by a second corruption; a user-SL trade re-queued in
   `sl_lookup_pending` keeps the warning on.
+
+## Review round 4 (2026-12-08, re-review of the round 3 fix)
+
+code-reviewer CHANGES REQUESTED on d62e4d8 (1 MEDIUM regression, 1 MEDIUM pre-existing, 1 LOW):
+- MEDIUM: a `dead` reset that kept a running call still logged "connection reset" and showed
+  «Термінал перезапущено», and waited 10 s every cycle. Now `reset_connection` returns a bool;
+  when False nothing is shown as relaunched, a `stop_failed` event is stored, one ERROR per hour
+  says the worker needs a restart, and repeats wait 0.5 s.
+- MEDIUM: `TerminalWindows.snapshot` turned an unknown list into "nothing ran", so `started`
+  could register the owner's terminal as the app's. Now `snapshot` returns None and `started`
+  registers nothing (WARNING).
+- LOW: `NativeWin32.alive` is False only when the process is positively gone (OpenProcess
+  ERROR_INVALID_PARAMETER, exited, or PID reused); any other open failure counts as alive.
+  Not unit-testable without real processes (ctypes).
+- RED 5 failed / 62 passed; GREEN 339 passed (watchdog, mt5, system, status API, SL pending).

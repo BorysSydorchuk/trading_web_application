@@ -86,10 +86,14 @@ class FakeSource:
     resets: int = 0
     hung: HungCall | None = None  # the call that hangs in the shared source
     abandon_flags: list[bool] = field(default_factory=list)
+    joins: list[float] = field(default_factory=list)
+    reset_ok: bool = True  # False: a call is still inside the module (not abandoned)
 
-    def reset_connection(self, join_timeout_s: float = 10.0, abandon: bool = True) -> None:
+    def reset_connection(self, join_timeout_s: float = 10.0, abandon: bool = True) -> bool:
         self.resets += 1
         self.abandon_flags.append(abandon)
+        self.joins.append(join_timeout_s)
+        return self.reset_ok
 
     def hung_call(self) -> HungCall | None:
         return self.hung
@@ -1114,3 +1118,27 @@ def test_a_process_gone_before_the_stop_counts_as_stopped(
     last = load_state(data_dir)[account.id].last_relaunch
     assert last is not None
     assert last.reason == RestartReason.UNRESPONSIVE
+
+
+def test_a_dead_reset_blocked_by_a_running_call_is_not_shown_as_a_relaunch(
+    session: Session, exe: Path, data_dir: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The process is gone but its call never returned: not reset, not «перезапущено»; logged
+    once per hour, and repeats wait only briefly."""
+    account = add_account(session, exe)
+    src = FakeSource(reset_ok=False)
+    dog = watchdog(data_dir, FakeProcs())
+
+    with caplog.at_level(logging.WARNING, logger="app.worker.terminal_watchdog"):
+        for i in range(3):
+            at = AT + timedelta(minutes=i)
+            dog.after_sync(session, account, timeout_log(session, account, at), src, at)
+
+    state = load_state(data_dir)[account.id]
+    assert state.last_relaunch is None
+    assert state.relaunches == ()
+    assert latest_events(data_dir)[account.id].reason == RestartReason.STOP_FAILED
+    blocked = [r for r in caplog.records if "is still running" in r.getMessage()]
+    assert len(blocked) == 1
+    assert src.joins[0] > src.joins[1]
+    assert src.joins[1] == src.joins[2]

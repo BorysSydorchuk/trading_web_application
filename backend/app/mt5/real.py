@@ -422,7 +422,7 @@ class RealMt5Source:
         self._refused_by = None
         self._exe = exe
         logger.info("MT5 connect: %s login=%s server=%s", exe, login, server)
-        before = self._windows.snapshot(exe) if self._windows is not None else set()
+        before = self._windows.snapshot(exe) if self._windows is not None else None
 
         def init() -> bool:
             return bool(
@@ -459,8 +459,9 @@ class RealMt5Source:
         logger.info("MT5 connected: login=%s server=%s", info.login, info.server)
         return info
 
-    def reset_connection(self, join_timeout_s: float = RESET_JOIN_S, abandon: bool = True) -> None:
+    def reset_connection(self, join_timeout_s: float = RESET_JOIN_S, abandon: bool = True) -> bool:
         """Forget the connection after the watchdog stopped the terminal; never raises.
+        Returns False when a call is still tracked (not reset: the guard keeps blocking).
 
         A timed-out call usually returns once its terminal is gone: wait up to
         ``join_timeout_s`` for it, then shut the IPC link down. A call that still does not
@@ -478,7 +479,7 @@ class RealMt5Source:
                 self._thread_what,
                 self._thread_exe,
             )
-            return
+            return False
         if thread is not None and thread.is_alive():
             # MetaTrader5 is not reentrant: the next connect may enter the module while this
             # thread is still inside it. Accepted only after its terminal was stopped.
@@ -499,13 +500,14 @@ class RealMt5Source:
                 self._refused_by = None
                 self._broken = None
                 self._connected = False
-                return
+                return False
         self._thread = None
         self._thread_what = ""
         self._thread_exe = None
         self._refused_by = None
         self._broken = None
         self._connected = False
+        return True
 
     def hung_call(self) -> HungCall | None:
         """The module call still running after its timeout (any tracked call, shutdown

@@ -130,5 +130,14 @@ def test_helper_errors_never_escape(tmp_path: Path) -> None:
             raise OSError("access denied")
 
     helper = TerminalWindows(Broken(), tmp_path)
-    assert helper.snapshot(EXE) == set()
+    assert helper.snapshot(EXE) is None  # unknown, not "nothing runs"
     helper.started(EXE, set())  # logged, not raised
+
+
+def test_an_unknown_list_before_the_start_registers_nothing(tmp_path: Path) -> None:
+    """Watchdog review round 3: without a known "before" list the owner's terminal could be
+    taken for the app's own (hidden, later stopped). Nothing is registered then."""
+    win = FakeWin()
+    win.start_terminal(OWNER, [11])
+    TerminalWindows(win, tmp_path).started(EXE, None)
+    assert load_owned(tmp_path) == []

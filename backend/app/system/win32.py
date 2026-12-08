@@ -71,6 +71,7 @@ if sys.platform == "win32":
     _PROCESS_TERMINATE = 0x0001
     _TERMINATED_EXIT_CODE = 1
     _STILL_ACTIVE = 259
+    _ERROR_INVALID_PARAMETER = 87  # OpenProcess: no process with this PID
     _GW_OWNER = 4
 
     class _ProcessEntry(ctypes.Structure):
@@ -202,8 +203,21 @@ if sys.platform == "win32":
             return found
 
         def alive(self, proc: ProcessId) -> bool:
-            info = self._query(proc.pid)
-            return info is not None and info[1] == proc.created
+            """False only when the process is positively gone (or the PID was reused); a
+            process that cannot be opened for another reason counts as alive (unknown)."""
+            handle = _k32.OpenProcess(_PROCESS_QUERY_LIMITED_INFORMATION, False, proc.pid)
+            if not handle:
+                return ctypes.get_last_error() != _ERROR_INVALID_PARAMETER
+            try:
+                code = wintypes.DWORD(0)
+                if not _k32.GetExitCodeProcess(handle, ctypes.byref(code)):
+                    return True
+                if code.value != _STILL_ACTIVE:
+                    return False
+                created = self._created(handle)
+                return created is None or created == proc.created
+            finally:
+                _k32.CloseHandle(handle)
 
         def windows_of(self, pid: int) -> list[int]:
             """Top-level, unowned windows of ``pid`` (the terminal's main window)."""

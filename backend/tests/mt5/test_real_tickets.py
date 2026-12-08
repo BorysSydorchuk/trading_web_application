@@ -92,7 +92,7 @@ def test_reset_connection_unblocks_the_next_connect(terminal: Path) -> None:
     fake.hang.set()  # the stopped terminal makes the stuck IPC call return
     fake.hang = None
 
-    src.reset_connection(join_timeout_s=2)
+    assert src.reset_connection(join_timeout_s=2) is True
 
     connect(src, terminal)
     assert src.open_positions() == []
@@ -178,7 +178,7 @@ def test_reset_without_abandon_keeps_a_running_call(
             src.deals(0, 1)
         fake.hang = None
         with caplog.at_level(logging.WARNING, logger="app.mt5.real"):
-            src.reset_connection(join_timeout_s=0.01, abandon=False)
+            assert src.reset_connection(join_timeout_s=0.01, abandon=False) is False
         hung = src.hung_call()
         assert hung is not None
         assert hung.what == "history_deals_get"
@@ -207,7 +207,7 @@ def test_reset_keeps_a_shutdown_that_hangs(
     connect(src, terminal)
     try:
         with caplog.at_level(logging.WARNING, logger="app.mt5.real"):
-            src.reset_connection(join_timeout_s=0.01)
+            assert src.reset_connection(join_timeout_s=0.01) is False
         hung = src.hung_call()
         assert hung is not None
         assert hung.what == "shutdown"

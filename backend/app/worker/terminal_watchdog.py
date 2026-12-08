@@ -67,6 +67,8 @@ RELAUNCH_WINDOW = timedelta(hours=1)
 EMPTY_HISTORY_CYCLES = 3
 STOP_WAIT_S = 5.0
 STOP_POLL_S = 0.25
+# A dead reset already blocked by a call that never returned: repeats wait only briefly.
+DEAD_REPEAT_JOIN_S = 0.5
 # A foreign / unknown hung call refusing this account's connect in MORE cycles than this in a
 # row: one WARNING that the worker needs a restart (never reset automatically).
 ELSEWHERE_WARN_AFTER = 5
@@ -95,7 +97,7 @@ class Watchdog(Protocol):
 class WatchedSource(Protocol):
     """`RealMt5Source`: its connection state can be reset, and it knows which call hangs."""
 
-    def reset_connection(self, join_timeout_s: float = ..., abandon: bool = ...) -> None: ...
+    def reset_connection(self, join_timeout_s: float = ..., abandon: bool = ...) -> bool: ...
 
     def hung_call(self) -> HungCall | None: ...
 
@@ -126,6 +128,7 @@ class TerminalWatchdog:
         self._attempts: dict[int, list[datetime]] = {}
         self._quarantine_until: datetime | None = None
         self._stop_failed: dict[int, datetime] = {}  # last failed stop per account
+        self._dead_blocked: dict[int, datetime] = {}  # last dead reset refused per account
         self._elsewhere: dict[int, tuple[HungCall, int]] = {}  # foreign hang streak per account
 
     def after_sync(
@@ -356,9 +359,34 @@ class TerminalWatchdog:
         self, account_id: int, source: object, event: RestartEvent, state: AccountRestarts
     ) -> None:
         """Nothing runs at the path: reset the connection; not counted in the budget. A call
-        still inside the module is never abandoned here (the list could be wrong)."""
+        still inside the module is never abandoned here (the list could be wrong): then nothing
+        is reset or shown as relaunched, and the worker needs a restart (logged once an hour)."""
+        last_blocked = self._dead_blocked.get(account_id)
+        repeated = last_blocked is not None and event.at - last_blocked < RELAUNCH_WINDOW
         if isinstance(source, WatchedSource):
-            source.reset_connection(abandon=False)
+            joined = (
+                source.reset_connection(join_timeout_s=DEAD_REPEAT_JOIN_S, abandon=False)
+                if repeated
+                else source.reset_connection(abandon=False)
+            )
+            if not joined:
+                self._dead_blocked[account_id] = event.at
+                if not repeated:
+                    logger.error(
+                        "Account %s: MT5 terminal %s %s, but its MT5 call is still running; "
+                        "connection not reset, the worker needs a restart",
+                        account_id,
+                        event.terminal_path,
+                        event.detail,
+                    )
+                    failed = RestartEvent(
+                        event.at, RestartReason.STOP_FAILED, event.terminal_path, event.detail
+                    )
+                    self._save(
+                        account_id, AccountRestarts(state.relaunches, state.last_relaunch, failed)
+                    )
+                return
+        self._dead_blocked.pop(account_id, None)
         if _repeats(state.last_event, event):
             logger.debug("Account %s: MT5 connection reset again (%s)", account_id, event.detail)
             return

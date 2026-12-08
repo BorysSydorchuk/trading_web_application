@@ -162,14 +162,18 @@ class TerminalWindows:
         self._win = win
         self._data_dir = data_dir
 
-    def snapshot(self, exe: Path) -> set[ProcessId]:
+    def snapshot(self, exe: Path) -> set[ProcessId] | None:
+        """The processes at ``exe``; None when the list is unknown (never "nothing runs")."""
         try:
             return self._win.processes_of(exe)
         except Exception:  # best effort: never break a sync
             logger.warning("MT5 terminal list failed; its window may stay visible", exc_info=True)
-            return set()
+            return None
 
-    def started(self, exe: Path, before: set[ProcessId]) -> None:
+    def started(self, exe: Path, before: set[ProcessId] | None) -> None:
+        if before is None:  # an owner's terminal could be taken for the app's own
+            logger.warning("MT5 terminal list unknown before the start; %s not registered", exe)
+            return
         try:
             mark_started(self._win, self._data_dir, exe, before)
         except Exception:  # best effort: never break a sync
