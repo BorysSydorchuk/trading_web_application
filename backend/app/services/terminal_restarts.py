@@ -148,6 +148,8 @@ def read_state(data_dir: Path) -> WatchdogState:
         return WatchdogState()
     except OSError as exc:
         raise StateUnreadableError(f"{path.name}: {exc}") from exc
+    except ValueError as exc:  # UnicodeDecodeError: not UTF-8 text
+        raise StateCorruptError(f"{path.name}: {exc}") from exc
     try:
         raw = json.loads(text)
         accounts = raw["accounts"]
@@ -189,10 +191,17 @@ def shown_event(state: AccountRestarts, now: datetime) -> RestartEvent | None:
 
 
 def quarantine(data_dir: Path) -> Path:
-    """Move a corrupt state file aside (``*.bad``, replacing an older one) before a rewrite."""
+    """Copy a corrupt state file to ``*.bad`` (temp file + replace, an older copy is replaced)
+    before `start_fresh` replaces it: the corrupt file stays in place until a fresh one is
+    written, so a failed write can never leave "no file" (= a reopened budget) behind."""
     path = restarts_path(data_dir)
     bad = path.with_name(path.name + ".bad")
-    os.replace(path, bad)
+    tmp = bad.with_name(f"{bad.name}.{os.getpid()}.tmp")
+    try:
+        tmp.write_bytes(path.read_bytes())
+        os.replace(tmp, bad)
+    finally:
+        tmp.unlink(missing_ok=True)
     return bad
 
 

@@ -42,7 +42,7 @@ from app.services.terminal_restarts import (
 )
 from app.system.terminals import OWNED_FILE
 from app.system.win32 import ProcessId
-from app.worker import sync_job
+from app.worker import sync_job, terminal_watchdog
 from app.worker.terminal_watchdog import RELAUNCH_LIMIT, TerminalWatchdog
 from tests.mt5.test_real import LOGIN, SERVER, FakeMt5, make_source
 from tests.test_sync import FIXTURES, SYMBOLS, password
@@ -837,20 +837,162 @@ def test_a_dead_reset_does_not_use_the_relaunch_budget(
     assert procs.terminated == [OURS]
 
 
-def test_a_stop_that_failed_does_not_use_the_budget(
+def test_a_stuck_process_counts_gets_no_reset_and_an_error(
+    session: Session, exe: Path, data_dir: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Round 2: every stop attempt counts; while the terminal still runs, the hung thread is
+    never abandoned (no reset_connection)."""
+    account = add_account(session, exe)
+    procs = FakeProcs({OURS}, stuck=True)
+    own(data_dir, exe, OURS)
+    src = FakeSource()
+
+    with caplog.at_level(logging.WARNING, logger="app.worker.terminal_watchdog"):
+        watchdog(data_dir, procs).after_sync(
+            session, account, timeout_log(session, account), src, AT
+        )
+
+    assert src.resets == 0
+    assert load_state(data_dir)[account.id].relaunches == (AT,)
+    errors = [r for r in caplog.records if r.levelno == logging.ERROR]
+    assert len(errors) == 1
+    assert "did not stop" in errors[0].getMessage()
+
+
+def test_failed_stops_use_the_budget_and_repeat_quietly(
     session: Session, exe: Path, data_dir: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
     account = add_account(session, exe)
     procs = FakeProcs({OURS}, stuck=True)
     own(data_dir, exe, OURS)
+    dog = watchdog(data_dir, procs)
 
     with caplog.at_level(logging.WARNING, logger="app.worker.terminal_watchdog"):
-        watchdog(data_dir, procs).after_sync(
-            session, account, timeout_log(session, account), FakeSource(), AT
-        )
+        for i in range(4):
+            at = AT + timedelta(minutes=i)
+            dog.after_sync(session, account, timeout_log(session, account, at), FakeSource(), at)
 
-    assert load_state(data_dir)[account.id].relaunches == ()
-    assert "did not stop" in caplog.text
+    assert len(load_state(data_dir)[account.id].relaunches) == 3
+    assert latest_events(data_dir)[account.id].reason == RestartReason.LIMIT_REACHED
+    stop_errors = [r for r in caplog.records if "did not stop" in r.getMessage()]
+    assert len(stop_errors) == 1  # repeated failures within the hour log at DEBUG
+
+
+def test_the_attempt_is_recorded_before_the_stop(
+    session: Session, exe: Path, data_dir: Path
+) -> None:
+    account = add_account(session, exe)
+    seen: list[tuple[datetime, ...]] = []
+
+    class Recording(FakeProcs):
+        def terminate(self, proc: ProcessId) -> bool:
+            seen.append(load_state(data_dir)[account.id].relaunches)
+            return super().terminate(proc)
+
+    procs = Recording({OURS})
+    own(data_dir, exe, OURS)
+    watchdog(data_dir, procs).after_sync(
+        session, account, timeout_log(session, account), FakeSource(), AT
+    )
+
+    assert seen == [(AT,)]
+
+
+def test_a_failing_save_never_reopens_the_budget(
+    session: Session, exe: Path, data_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    account = add_account(session, exe)
+    procs = FakeProcs()
+    dog = watchdog(data_dir, procs)
+
+    def broken(*args: object, **kwargs: object) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(terminal_watchdog, "save_account", broken)
+    for i in range(3):
+        _trigger(dog, session, account, procs, data_dir, exe, AT + timedelta(minutes=i), i + 1)
+    assert len(procs.terminated) == 3
+    for i in range(3, 6):
+        _trigger(dog, session, account, procs, data_dir, exe, AT + timedelta(minutes=i), i + 1)
+    assert len(procs.terminated) == 3
+
+
+def test_a_failing_fresh_start_after_quarantine_still_blocks(
+    session: Session, exe: Path, data_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    account = add_account(session, exe)
+    restarts_path(data_dir).write_text("{oops", encoding="utf-8")
+    procs = FakeProcs({OURS})
+    own(data_dir, exe, OURS)
+    dog = watchdog(data_dir, procs)
+
+    def broken(*args: object, **kwargs: object) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(terminal_watchdog, "start_fresh", broken)
+    dog.after_sync(session, account, timeout_log(session, account), FakeSource(), AT)
+    monkeypatch.undo()
+    later = AT + timedelta(minutes=5)
+    dog.after_sync(session, account, timeout_log(session, account, later), FakeSource(), later)
+
+    assert procs.terminated == []
+    assert (data_dir / "terminal_watchdog.json.bad").read_text(encoding="utf-8") == "{oops"
+
+
+def test_invalid_utf8_state_is_quarantined_by_the_watchdog(
+    session: Session, exe: Path, data_dir: Path
+) -> None:
+    account = add_account(session, exe)
+    restarts_path(data_dir).write_bytes(b"\xff\xfe\x80 not utf-8")
+    procs = FakeProcs({OURS})
+    own(data_dir, exe, OURS)
+
+    watchdog(data_dir, procs).after_sync(
+        session, account, timeout_log(session, account), FakeSource(), AT
+    )
+
+    assert procs.terminated == []  # fail closed: the budget is unknown
+    bad = data_dir / "terminal_watchdog.json.bad"
+    assert bad.read_bytes() == b"\xff\xfe\x80 not utf-8"
+    assert latest_events(data_dir)[account.id].reason == RestartReason.LIMIT_REACHED
+
+
+def test_invalid_utf8_state_never_breaks_the_status_api(
+    app: FastAPI, client: TestClient, session: Session, exe: Path, data_dir: Path
+) -> None:
+    add_account(session, exe, login=7020)
+    restarts_path(data_dir).write_bytes(b"\xff\xfe\x80 not utf-8")
+    app.dependency_overrides[sync_status_api.terminal_restart_states] = lambda: load_state(data_dir)
+    try:
+        response = client.get("/api/sync/status")
+    finally:
+        app.dependency_overrides.pop(sync_status_api.terminal_restart_states, None)
+    assert response.status_code == 200
+    assert response.json()["items"][0]["terminal_restart_reason"] is None
+
+
+def test_a_foreign_hung_call_refusing_many_cycles_is_reported_once(
+    session: Session, exe: Path, data_dir: Path, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    account = add_account(session, exe)
+    other = tmp_path / "other" / "terminal64.exe"
+    src = FakeSource(hung=HungCall(other, "shutdown"))
+    procs = FakeProcs({OURS})
+    dog = watchdog(data_dir, procs)
+
+    with caplog.at_level(logging.WARNING, logger="app.worker.terminal_watchdog"):
+        for i in range(5):
+            at = AT + timedelta(minutes=i)
+            dog.after_sync(session, account, timeout_log(session, account, at), src, at)
+        assert "restart" not in caplog.text
+        for i in range(5, 9):
+            at = AT + timedelta(minutes=i)
+            dog.after_sync(session, account, timeout_log(session, account, at), src, at)
+
+    lines = [r.getMessage() for r in caplog.records if "worker" in r.getMessage()]
+    assert len(lines) == 1
+    assert str(other) in lines[0]
+    assert (procs.terminated, src.resets) == ([], 0)
 
 
 def test_skip_and_limit_events_keep_the_last_real_relaunch(

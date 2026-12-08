@@ -417,3 +417,11 @@ def test_a_queued_position_without_deals_is_dropped_after_three_reads(
         assert store.load(account.id) == {999: i + 1}
     run(session, account, src, rules, store, minutes=EMPTY_READS_MAX)
     assert store.load(account.id) == {}
+
+
+def test_invalid_utf8_pending_file_is_quarantined_before_the_rewrite(tmp_path: Path) -> None:
+    pending_path(tmp_path).write_bytes(b"\xff\xfe\x80 not utf-8")
+    assert SlPendingStore(tmp_path).load(5) == {}
+    SlPendingStore(tmp_path).save(5, {1: 0})
+    assert (tmp_path / "sl_lookup_pending.json.bad").read_bytes() == b"\xff\xfe\x80 not utf-8"
+    assert SlPendingStore(tmp_path).load(5) == {1: 0}

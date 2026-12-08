@@ -67,6 +67,9 @@ RELAUNCH_WINDOW = timedelta(hours=1)
 EMPTY_HISTORY_CYCLES = 3
 STOP_WAIT_S = 5.0
 STOP_POLL_S = 0.25
+# A foreign / unknown hung call refusing this account's connect in MORE cycles than this in a
+# row: one WARNING that the worker needs a restart (never reset automatically).
+ELSEWHERE_WARN_AFTER = 5
 
 _DEAD_CODES = frozenset(
     {
@@ -118,6 +121,12 @@ class TerminalWatchdog:
         self._procs = procs
         self._stop_wait_s = stop_wait_s
         self._sleep = sleep
+        # Fail closed even when the state file cannot be written: stop attempts and the
+        # quarantine deadline are also kept in memory; the limit uses file + memory.
+        self._attempts: dict[int, list[datetime]] = {}
+        self._quarantine_until: datetime | None = None
+        self._stop_failed: dict[int, datetime] = {}  # last failed stop per account
+        self._elsewhere: dict[int, tuple[HungCall, int]] = {}  # foreign hang streak per account
 
     def after_sync(
         self, session: Session, account: Account, log: SyncLog, source: object, at: datetime
@@ -148,11 +157,11 @@ class TerminalWatchdog:
         exe = _terminal_exe(account)
         if exe is None:
             return
-        if _hangs_elsewhere(source, exe, log):
-            logger.debug(
-                "Account %s: timeout while another terminal's call hangs; not judged", account_id
-            )
+        hung = _hung_elsewhere(source, exe, log)
+        if hung is not None:
+            self._note_elsewhere(account_id, hung)
             return
+        self._elsewhere.pop(account_id, None)
         running = procs.processes_of(exe)
         loaded = self._load(at)
         state = loaded.accounts.get(account_id, AccountRestarts()) if loaded else AccountRestarts()
@@ -160,7 +169,7 @@ class TerminalWatchdog:
         if trigger is None:
             return
         path = str(exe)
-        blocked = self._blocked(loaded, running, state, trigger, at)
+        blocked = self._blocked(account_id, loaded, running, state, trigger, at)
         if blocked is not None:
             reason, why = blocked
             event = RestartEvent(at, reason, path, trigger.detail)
@@ -178,13 +187,14 @@ class TerminalWatchdog:
             logger.error("Terminal watchdog state unreadable (%s); no relaunch this cycle", exc)
             return None
         except StateCorruptError as exc:
-            bad = quarantine(self._data_dir)
-            start_fresh(self._data_dir, at)
-            logger.error(
-                "Terminal watchdog state corrupt (%s); moved to %s; no relaunch for an hour",
-                exc,
-                bad,
-            )
+            self._quarantine_until = at + RELAUNCH_WINDOW
+            logger.error("Terminal watchdog state corrupt (%s); no relaunch for an hour", exc)
+            try:
+                bad = quarantine(self._data_dir)
+                start_fresh(self._data_dir, at)
+                logger.error("Terminal watchdog: corrupt state copied to %s", bad)
+            except OSError:
+                logger.exception("Terminal watchdog: corrupt state not replaced; retried later")
             return WatchdogState({}, at)
 
     def _trigger(
@@ -209,6 +219,7 @@ class TerminalWatchdog:
 
     def _blocked(
         self,
+        account_id: int,
         loaded: WatchdogState | None,
         running: set[ProcessId],
         state: AccountRestarts,
@@ -224,19 +235,55 @@ class TerminalWatchdog:
         if loaded is None:
             return RestartReason.LIMIT_REACHED, "not relaunched: state unreadable this cycle"
         quarantined = loaded.quarantined_at
-        if quarantined is not None and at - quarantined < RELAUNCH_WINDOW:
+        in_file = quarantined is not None and at - quarantined < RELAUNCH_WINDOW
+        in_memory = self._quarantine_until is not None and at < self._quarantine_until
+        if in_file or in_memory:
             return RestartReason.LIMIT_REACHED, "not relaunched: state was corrupt (quarantined)"
-        if len(_recent(state, at)) >= RELAUNCH_LIMIT:
+        if len(self._recent(account_id, state, at)) >= RELAUNCH_LIMIT:
             return (
                 RestartReason.LIMIT_REACHED,
                 f"not relaunched: limit of {RELAUNCH_LIMIT} per hour reached",
             )
         return None
 
+    def _recent(
+        self, account_id: int, state: AccountRestarts, at: datetime
+    ) -> tuple[datetime, ...]:
+        """Stop attempts in the rolling hour: the file's and this process's (union)."""
+        known = set(state.relaunches) | set(self._attempts.get(account_id, ()))
+        return tuple(sorted(t for t in known if at - t < RELAUNCH_WINDOW))
+
     def _owned(self) -> set[ProcessId]:
         return {t.process for t in load_owned(self._data_dir)}
 
+    def _note_elsewhere(self, account_id: int, hung: HungCall) -> None:
+        """Another or an unknown terminal's call hangs: this account is not judged. After
+        more than ELSEWHERE_WARN_AFTER cycles in a row of the same hang: one WARNING."""
+        previous = self._elsewhere.get(account_id)
+        count = previous[1] + 1 if previous is not None and previous[0] == hung else 1
+        self._elsewhere[account_id] = (hung, count)
+        if count == ELSEWHERE_WARN_AFTER + 1:
+            logger.warning(
+                "Account %s: connects refused for %s cycles by the hung MT5 call %s of terminal "
+                "%s; the worker needs a restart (no automatic reset)",
+                account_id,
+                count,
+                hung.what,
+                hung.exe if hung.exe is not None else "unknown",
+            )
+        else:
+            logger.debug(
+                "Account %s: timeout while another terminal's call hangs; not judged", account_id
+            )
+
     # -- actions --------------------------------------------------------------------------
+
+    def _save(self, account_id: int, state: AccountRestarts) -> None:
+        """Never raises: the in-memory attempts keep the limit when the file cannot be written."""
+        try:
+            save_account(self._data_dir, account_id, state)
+        except (OSError, StateUnreadableError, StateCorruptError):
+            logger.exception("Account %s: terminal watchdog state not saved", account_id)
 
     def _skip(
         self,
@@ -254,8 +301,7 @@ class TerminalWatchdog:
             return
         logger.warning("Account %s: MT5 terminal %s %s; %s", *args)
         if loaded is not None:
-            new = AccountRestarts(state.relaunches, state.last_relaunch, event)
-            save_account(self._data_dir, account_id, new)
+            self._save(account_id, AccountRestarts(state.relaunches, state.last_relaunch, event))
 
     def _relaunch(
         self,
@@ -266,38 +312,56 @@ class TerminalWatchdog:
         event: RestartEvent,
         state: AccountRestarts,
     ) -> None:
+        if not running:
+            self._reset_dead(account_id, source, event, state)
+            return
+        # Every stop attempt counts, recorded BEFORE stopping (memory first, then the file).
+        recent = (*self._recent(account_id, state, event.at), event.at)
+        self._attempts[account_id] = list(recent)
+        self._save(account_id, AccountRestarts(recent, event, event))
         procs_sorted = sorted(running, key=lambda p: p.pid)
         stopped = [self._stop(procs, proc) for proc in procs_sorted]
-        if isinstance(source, WatchedSource):
-            source.reset_connection()
-        recent = _recent(state, event.at)
-        if any(stopped):  # only a relaunch that stopped a process uses the hourly budget
-            recent = (*recent, event.at)
+        if all(stopped):
+            self._stop_failed.pop(account_id, None)
+            if isinstance(source, WatchedSource):
+                source.reset_connection()
             logger.warning(
                 "Account %s: MT5 terminal %s relaunched (%s); the next sync starts it hidden",
                 account_id,
                 event.terminal_path,
                 event.detail,
             )
-        elif running:
-            logger.warning(
-                "Account %s: MT5 terminal %s did not stop (pids %s, %s); not counted",
-                account_id,
-                event.terminal_path,
-                [p.pid for p in procs_sorted],
-                event.detail,
-            )
-        elif _repeats(state.last_event, event):
+            return
+        # The terminal still runs: never abandon its hung thread (MetaTrader5 is not
+        # reentrant), so no reset_connection.
+        last_failed = self._stop_failed.get(account_id)
+        self._stop_failed[account_id] = event.at
+        repeated = last_failed is not None and event.at - last_failed < RELAUNCH_WINDOW
+        logger.log(
+            logging.DEBUG if repeated else logging.ERROR,
+            "Account %s: MT5 terminal %s did not stop (pids %s, %s); connection not reset",
+            account_id,
+            event.terminal_path,
+            [p.pid for p in procs_sorted],
+            event.detail,
+        )
+
+    def _reset_dead(
+        self, account_id: int, source: object, event: RestartEvent, state: AccountRestarts
+    ) -> None:
+        """Nothing runs at the path: reset the connection; not counted in the budget."""
+        if isinstance(source, WatchedSource):
+            source.reset_connection()
+        if _repeats(state.last_event, event):
             logger.debug("Account %s: MT5 connection reset again (%s)", account_id, event.detail)
             return
-        else:
-            logger.warning(
-                "Account %s: MT5 terminal %s %s; connection reset, the next sync starts it",
-                account_id,
-                event.terminal_path,
-                event.detail,
-            )
-        save_account(self._data_dir, account_id, AccountRestarts(recent, event, event))
+        logger.warning(
+            "Account %s: MT5 terminal %s %s; connection reset, the next sync starts it",
+            account_id,
+            event.terminal_path,
+            event.detail,
+        )
+        self._save(account_id, AccountRestarts(state.relaunches, event, event))
 
     def _stop(self, procs: ProcessControl, proc: ProcessId) -> bool:
         if not procs.terminate(proc):
@@ -307,10 +371,6 @@ class TerminalWatchdog:
             self._sleep(STOP_POLL_S)
             waited += STOP_POLL_S
         return not procs.alive(proc)
-
-
-def _recent(state: AccountRestarts, at: datetime) -> tuple[datetime, ...]:
-    return tuple(t for t in state.relaunches if at - t < RELAUNCH_WINDOW)
 
 
 def _repeats(last: RestartEvent | None, event: RestartEvent) -> bool:
@@ -325,15 +385,18 @@ def _same_path(a: Path, b: Path) -> bool:
         return str(a).casefold() == str(b).casefold()
 
 
-def _hangs_elsewhere(source: object, exe: Path, log: SyncLog) -> bool:
-    """A timeout while a call of another or an unknown terminal hangs in the shared source:
-    the hung-call guard refused this account's connect, its own terminal may be fine."""
+def _hung_elsewhere(source: object, exe: Path, log: SyncLog) -> HungCall | None:
+    """The hung call of another or an unknown terminal when this attempt timed out while it
+    hangs in the shared source (the hung-call guard refused this account's connect), else
+    None."""
     if log.error_code != Mt5ErrorCode.TIMEOUT.value or not isinstance(source, WatchedSource):
-        return False
+        return None
     hung = source.hung_call()
     if hung is None:
-        return False
-    return hung.exe is None or not _same_path(hung.exe, exe)
+        return None
+    if hung.exe is not None and _same_path(hung.exe, exe):
+        return None
+    return hung
 
 
 def _terminal_exe(account: Account) -> Path | None:
