@@ -1,7 +1,8 @@
 # MT5 terminal watchdog and per-trade SL lookup failures (2026-12-08, tier L)
 
 Branch `mt5/terminal-watchdog` (from `main` b66c878). Backend commits: fa6e48c, 4a4d3cf,
-b539a2d, a0d5c0a, d23c8df (docs); review round 1: c9d761a, 4adcb01, plus its docs commit.
+b539a2d, a0d5c0a, d23c8df (docs); review round 1: c9d761a, 4adcb01, 881309b (docs); review round 2: c8ddc00 plus its docs
+commit.
 Frontend (by the orchestrator): 2ad8364, 8d49692, b3ffb2e. No migration. MT5 stays read-only: the
 allow-list in `app/mt5/real.py` is unchanged, and no real MT5, AI or process call was made.
 
@@ -84,7 +85,7 @@ account's attempt.
   - a corrupt state is moved to `*.bad` and blocks relaunches for an hour;
   - `sl_lookup_pending.json` is quarantined the same way before a rewrite.
 - Only relaunches that stopped a process count towards 3/hour. `dead` resets and failed stops
-  are logged, not counted.
+  are logged, not counted. (Changed in round 2: every stop attempt counts.)
 - `last_relaunch` and `last_event` are kept separately. The API shows the last real relaunch
   for 30 min, then the latest event (rule in `docs/api.md`).
 - `sync.py` is down to 790 lines. The SL wiring and `warning_of` moved to `sl_pending.py`.
@@ -97,6 +98,26 @@ account's attempt.
   - the API logs read problems at DEBUG.
 - RED: 26 failed, 36 passed (3 test files, after adding only the two new names).
 - GREEN: 62 passed. Related suites: 647 passed. ruff and mypy are clean.
+
+## Review round 2 (2026-12-08)
+
+- **Counting rule (replaces round 1):** every stop attempt uses the 3/hour budget, whether
+  it succeeded or not, and is recorded before the stop. Only a `dead` reset with nothing to
+  stop is free.
+- **Reset:** `reset_connection` runs only when nothing ran or every process stopped. A failed
+  stop logs an ERROR (DEBUG when it repeats within the hour) and never abandons the hung
+  thread while its terminal is alive.
+- **Fail closed on write errors:** attempts and the quarantine deadline are also kept in
+  memory, and the limit uses the file plus memory. Quarantine copies the bad file to `*.bad`
+  before replacing it, so a failed write never leaves "no file".
+- **Invalid UTF-8:** in `terminal_watchdog.json` it counts as corrupt and is quarantined;
+  `GET /api/sync/status` reads it as empty and never returns 500. `sl_lookup_pending.json`
+  already handled this, and a test now covers it.
+- **Foreign hang:** the same foreign or unknown hung call refusing connects for more than
+  5 cycles in a row logs one WARNING that the worker needs a restart. Nothing is reset
+  automatically.
+- **RED:** 8 failed, 53 passed. **GREEN:** 61 passed. Related suites: 468 passed. ruff and
+  mypy are clean.
 
 ## Tests (TDD)
 
@@ -144,3 +165,7 @@ GREEN:
 1. Будь-яка сторінка → рядок статусу синхронізації: жоден рахунок не червоний через «Invalid params» (жовтий = попередження, синхронізація пройшла).
 2. Якщо в `logs/worker.log` є рядок `SL lookup (order ticket …) failed for position …`: «Потрібен опис» → група «Потрібен початковий SL» містить цю угоду, або SL з'явився після наступної синхронізації.
 3. Якщо термінал завис: у `logs/worker.log` є `MT5 terminal … relaunched (…)`; термінал, який ви відкрили самі, не закривається (у лозі `terminal not started by the app; not restarted`).
+
+Risk added in round 2: a terminal process that cannot be stopped keeps its hung thread. All
+accounts stay blocked by the hung-call guard until the worker restarts. After 5 cycles the
+log says so once.
