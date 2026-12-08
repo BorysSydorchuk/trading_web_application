@@ -162,6 +162,7 @@ class Dimension:
     key_label: Callable[[Key, Labels], str]
     kind: str | None = None  # None: worked / cost by the sign of the impact
     binary: bool = False  # two keys that split every trade: keep only the smaller side
+    ranked: bool = True  # False: computed and shown, never a ranked finding or a focus
 
 
 def _one(value: Key | None) -> tuple[Key, ...]:
@@ -218,6 +219,7 @@ DIMENSIONS: tuple[Dimension, ...] = (
         lambda t: _one(t.emotion_after),
         _option("emotion_after"),
         kind="emotion",
+        ranked=False,  # outcome-driven (owner 2026-12-09): descriptive only
     ),
     # No exit-reason dimension (owner 2026-12-08): SL / TP groups are defined by the outcome
     # («SL → win rate 0%» is a tautology); exit reasons live in the execution analysis only.
@@ -408,16 +410,38 @@ def _group_finding(dim: Dimension, key: Key, inp: InsightInput) -> Finding | Non
         scope_label=scope,
         streak=_streak(dim, key, inp, negative=impact < 0),
         evidence_trade_ids=tuple(t.id for t in members),
-        focusable=impact < 0,
+        focusable=impact < 0 and dim.ranked,
         rest_trades=len(rest),
         rest_sum_r=sum(_r_values(rest), ZERO),
+        rest_trade_ids=tuple(t.id for t in rest),
     )
+
+
+def _known(dim: Dimension, key: Key, labels: Labels) -> bool:
+    return dim.key_label(key, labels) != UNKNOWN_LABEL
+
+
+def _unknown_warnings(inp: InsightInput) -> list[str]:
+    """No silent catch-all (owner 2026-12-09): a value missing from the option list is never a
+    finding; its trades are named in the data warnings instead."""
+    out = []
+    for dim in DIMENSIONS:
+        n = sum(
+            1
+            for t in inp.current.trades
+            if any(not _known(dim, k, inp.labels) for k in dim.keys(t))
+        )
+        if n:
+            out.append(
+                f"{dim.label}: угод зі значенням, якого немає в списку: {n} (не в знахідках)."
+            )
+    return out
 
 
 def _dimension_findings(dim: Dimension, inp: InsightInput) -> list[Finding]:
     keys: list[Key] = []
     for t in inp.current.trades:
-        keys.extend(k for k in dim.keys(t) if k not in keys)
+        keys.extend(k for k in dim.keys(t) if k not in keys and _known(dim, k, inp.labels))
     if dim.binary:
         # a yes/no split: only the smaller side is the pattern (re-entries, violated trades);
         # when it is too small the dimension says nothing (its mirror would dodge n >= 3)
@@ -672,9 +696,30 @@ def _dedupe(findings: Iterable[Finding]) -> list[Finding]:
     return kept
 
 
+def _drop_complements(ordered: Sequence[Finding]) -> list[Finding]:
+    """A group whose «решта» is exactly another group of the same dimension (London vs NY when
+    only those two sessions traded) says the same thing twice: keep the one with more trades,
+    on a tie the higher-ranked one (``ordered`` is sorted by rank)."""
+    rank = {id(f): i for i, f in enumerate(ordered)}
+    by_members: dict[tuple[str, frozenset[int]], list[Finding]] = {}
+    for f in ordered:
+        by_members.setdefault((f.dimension, frozenset(f.evidence_trade_ids)), []).append(f)
+
+    def outweighed(f: Finding) -> bool:
+        if not f.rest_trade_ids:
+            return False
+        others = by_members.get((f.dimension, frozenset(f.rest_trade_ids)), [])
+        return any(
+            o.pooled == f.pooled and (-o.trades, rank[id(o)]) < (-f.trades, rank[id(f)])
+            for o in others
+        )
+
+    return [f for f in ordered if not outweighed(f)]
+
+
 def _ranked(found: Iterable[Finding]) -> tuple[Finding, ...]:
     ordered = sorted(found, key=lambda f: (-f.score, -f.trades, f.dimension_label, f.key_label))
-    unique = _dedupe(ordered)
+    unique = _dedupe(_drop_complements(ordered))
     return tuple(replace(f, id=f"f{i}") for i, f in enumerate(unique, start=1))
 
 
@@ -695,8 +740,9 @@ def build_insights(inp: InsightInput) -> Insights:
     execution = _execution(trades, inp.breakeven_r)
     trend = _trend(inp)
     found: list[Finding] = []
+    after: list[Finding] = []
     for dim in DIMENSIONS:
-        found.extend(_dimension_findings(dim, inp))
+        (found if dim.ranked else after).extend(_dimension_findings(dim, inp))
     extra = (_mfe_finding(trades, execution, inp.kind), _trend_finding(inp, trend))
     found.extend(f for f in extra if f is not None)
     ranked = _ranked(found)
@@ -714,5 +760,6 @@ def build_insights(inp: InsightInput) -> Insights:
         previous_focus=(
             None if inp.previous_focus is None else measure_focus(inp.previous_focus, trades)
         ),
-        data_warnings=_warnings(inp, totals, bias),
+        data_warnings=(*_warnings(inp, totals, bias), *_unknown_warnings(inp)),
+        emotions_after=tuple(sorted(after, key=lambda f: (-f.trades, f.key_label))),
     )

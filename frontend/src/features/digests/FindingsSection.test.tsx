@@ -114,4 +114,14 @@ describe('FindingsSection', () => {
     expect(await screen.findByText(t.count(3))).toBeInTheDocument()
     expect(calls).toBe(2)
   })
+
+  it('shows emotion after exit as a description, outside the findings list', async () => {
+    const after = fixtureFinding({ id: '', kind: 'emotion', key_label: 'Злість', title: 'Емоція після виходу «Злість» (за 4 тижні): угод 7, сума -7.84R' })
+    serveInsights(fixtureInsights({ all_findings: FINDINGS, emotions_after: [after] }))
+    renderWithProviders(<FindingsSection digest={fixtureDigest()} forceOpen={false} />)
+    const block = await screen.findByRole('region', { name: new RegExp(t.emotionsAfter) })
+    expect(block).toHaveTextContent('«Злість»')
+    expect(block).toHaveTextContent(t.emotionsAfterHint)
+    expect(screen.getByText(t.count(3))).toBeInTheDocument()
+  })
 })

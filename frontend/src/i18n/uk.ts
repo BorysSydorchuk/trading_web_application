@@ -1536,6 +1536,8 @@ export const uk = {
       /** «4 угоди,» before the summed R of a focus side. */
       sideTrades: (n: number) => `${trades(n)},`,
       previousFocus: 'Минулий фокус',
+      emotionsAfter: 'Емоція після виходу',
+      emotionsAfterHint: 'лише опис: залежить від результату, тому не в рейтингу',
       baseline: 'було',
       measured: 'стало',
     },
