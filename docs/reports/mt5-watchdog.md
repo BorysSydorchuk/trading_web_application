@@ -169,3 +169,23 @@ GREEN:
 Risk added in round 2: a terminal process that cannot be stopped keeps its hung thread. All
 accounts stay blocked by the hung-call guard until the worker restarts. After 5 cycles the
 log says so once.
+
+## Review round 3 (2026-12-08, final)
+
+code-reviewer APPROVE and python-reviewer APPROVE on the full diff (no CRITICAL/HIGH). Fixed
+before the merge:
+- **MEDIUM (python-reviewer):** a failed process snapshot looked like "nothing runs", so a
+  `dead` reset could abandon a live hung call. Now `NativeWin32` raises `OSError` on a failed
+  snapshot (the watchdog logs it and does nothing that cycle), and a `dead` reset calls
+  `reset_connection(abandon=False)`: a call still inside the module is never abandoned.
+- **MEDIUM (code-reviewer):** `last_relaunch` was written before the stop, so a failed stop
+  showed «Термінал перезапущено» for 30 min. Now the attempt still counts (recorded before the
+  stop), but `last_relaunch` is set only after every process stopped; a failed stop stores a
+  `stop_failed` event («Термінал не перезапущено: процес не зупинився»).
+- LOW: a process that exited by itself before `TerminateProcess` counts as stopped; a shutdown
+  that hangs inside `reset_connection` stays tracked and logged; the `limit_reached` text also
+  covers an unreadable state.
+- RED: 5 failed / 53 passed. GREEN: 160 passed (watchdog, real tickets, status API, SL pending,
+  system). Frontend sync 27 passed. ruff, mypy, tsc clean.
+- To BACKLOG (LOW): `.bad` copy overwritten by a second corruption; a user-SL trade re-queued in
+  `sl_lookup_pending` keeps the warning on.

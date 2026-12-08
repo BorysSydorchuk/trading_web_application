@@ -44,6 +44,7 @@ class RestartReason(enum.StrEnum):
     EMPTY_HISTORY = "empty_history"  # terminal_loading / not_ready > 3 cycles, DB has trades
     SKIPPED_NOT_OURS = "skipped_not_ours"  # the running terminal was not started by the app
     LIMIT_REACHED = "limit_reached"  # budget used up (or unknown: corrupt / unreadable state)
+    STOP_FAILED = "stop_failed"  # a relaunch was due, but the process did not stop
 
 
 @dataclass(frozen=True)

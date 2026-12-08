@@ -11,7 +11,7 @@ from app.schemas.common import UtcDatetime
 SyncState = Literal["ok", "warning", "error", "running", "never", "stale"]
 # app.services.terminal_restarts.RestartReason values.
 TerminalRestartReason = Literal[
-    "dead", "unresponsive", "empty_history", "skipped_not_ours", "limit_reached"
+    "dead", "unresponsive", "empty_history", "skipped_not_ours", "limit_reached", "stop_failed"
 ]
 
 

@@ -161,3 +161,57 @@ def test_abandoned_thread_warning_names_the_terminal(
         assert str(terminal) in caplog.text
     finally:
         release.set()
+
+
+def test_reset_without_abandon_keeps_a_running_call(
+    terminal: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Dead reset (review round 3): the process list may be wrong, so a call that is still
+    inside the module is never abandoned; the hung-call guard keeps blocking."""
+    fake = FakeMt5()
+    src, _ = make_source(fake, call_timeout_s=0.05)
+    connect(src, terminal)
+    release = threading.Event()
+    fake.hang = release
+    try:
+        with pytest.raises(Mt5Error):
+            src.deals(0, 1)
+        fake.hang = None
+        with caplog.at_level(logging.WARNING, logger="app.mt5.real"):
+            src.reset_connection(join_timeout_s=0.01, abandon=False)
+        hung = src.hung_call()
+        assert hung is not None
+        assert hung.what == "history_deals_get"
+        assert "not reset" in caplog.text
+        assert fake.shutdown_calls == 0
+    finally:
+        release.set()
+
+
+def test_reset_keeps_a_shutdown_that_hangs(
+    terminal: Path, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The shutdown inside reset_connection times out: its thread stays tracked and logged."""
+    from app.mt5 import real
+
+    monkeypatch.setattr(real, "SHUTDOWN_TIMEOUT_S", 0.05)
+    release = threading.Event()
+
+    class HangingShutdown(FakeMt5):
+        def shutdown(self) -> None:
+            super().shutdown()
+            release.wait(5)
+
+    fake = HangingShutdown()
+    src, _ = make_source(fake, call_timeout_s=0.05)
+    connect(src, terminal)
+    try:
+        with caplog.at_level(logging.WARNING, logger="app.mt5.real"):
+            src.reset_connection(join_timeout_s=0.01)
+        hung = src.hung_call()
+        assert hung is not None
+        assert hung.what == "shutdown"
+        assert "shutdown" in caplog.text
+        assert str(terminal) in caplog.text
+    finally:
+        release.set()

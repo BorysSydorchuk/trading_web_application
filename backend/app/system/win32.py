@@ -134,8 +134,8 @@ if sys.platform == "win32":
         def _pids_named(self, name: str) -> list[int]:
             snap = _k32.CreateToolhelp32Snapshot(_TH32CS_SNAPPROCESS, 0)
             if snap in (None, _INVALID_HANDLE):
-                logger.warning("Process list unavailable (error %s)", ctypes.get_last_error())
-                return []
+                # Unknown is not "nothing runs": callers must not act on an empty list.
+                raise OSError(f"process list unavailable (error {ctypes.get_last_error()})")
             pids: list[int] = []
             try:
                 entry = _ProcessEntry()

@@ -459,16 +459,26 @@ class RealMt5Source:
         logger.info("MT5 connected: login=%s server=%s", info.login, info.server)
         return info
 
-    def reset_connection(self, join_timeout_s: float = RESET_JOIN_S) -> None:
+    def reset_connection(self, join_timeout_s: float = RESET_JOIN_S, abandon: bool = True) -> None:
         """Forget the connection after the watchdog stopped the terminal; never raises.
 
         A timed-out call usually returns once its terminal is gone: wait up to
         ``join_timeout_s`` for it, then shut the IPC link down. A call that still does not
-        return is abandoned (logged), so the hung-call guard no longer blocks ``connect``.
+        return is abandoned (logged), so the hung-call guard no longer blocks ``connect`` -
+        unless ``abandon`` is False (dead reset: no process was seen, but the list may be
+        wrong), then nothing is reset and the guard keeps blocking. A shutdown that itself
+        hangs stays tracked the same way.
         """
         thread = self._thread
         if thread is not None and thread.is_alive():
             thread.join(join_timeout_s)
+        if thread is not None and thread.is_alive() and not abandon:
+            logger.warning(
+                "MT5 call %s (terminal %s) still running; connection not reset",
+                self._thread_what,
+                self._thread_exe,
+            )
+            return
         if thread is not None and thread.is_alive():
             # MetaTrader5 is not reentrant: the next connect may enter the module while this
             # thread is still inside it. Accepted only after its terminal was stopped.
@@ -479,6 +489,17 @@ class RealMt5Source:
             )
         else:
             self.shutdown()
+            after = self._thread
+            if after is not None and after is not thread and after.is_alive():
+                logger.warning(
+                    "MT5 shutdown (terminal %s) still running after the reset; connect stays "
+                    "blocked until it returns",
+                    self._thread_exe,
+                )
+                self._refused_by = None
+                self._broken = None
+                self._connected = False
+                return
         self._thread = None
         self._thread_what = ""
         self._thread_exe = None

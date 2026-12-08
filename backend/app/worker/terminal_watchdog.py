@@ -95,7 +95,7 @@ class Watchdog(Protocol):
 class WatchedSource(Protocol):
     """`RealMt5Source`: its connection state can be reset, and it knows which call hangs."""
 
-    def reset_connection(self, join_timeout_s: float = ...) -> None: ...
+    def reset_connection(self, join_timeout_s: float = ..., abandon: bool = ...) -> None: ...
 
     def hung_call(self) -> HungCall | None: ...
 
@@ -318,11 +318,13 @@ class TerminalWatchdog:
         # Every stop attempt counts, recorded BEFORE stopping (memory first, then the file).
         recent = (*self._recent(account_id, state, event.at), event.at)
         self._attempts[account_id] = list(recent)
-        self._save(account_id, AccountRestarts(recent, event, event))
+        # last_relaunch only once the stop worked (the status bar must not say «перезапущено»).
+        self._save(account_id, AccountRestarts(recent, state.last_relaunch, event))
         procs_sorted = sorted(running, key=lambda p: p.pid)
         stopped = [self._stop(procs, proc) for proc in procs_sorted]
         if all(stopped):
             self._stop_failed.pop(account_id, None)
+            self._save(account_id, AccountRestarts(recent, event, event))
             if isinstance(source, WatchedSource):
                 source.reset_connection()
             logger.warning(
@@ -334,6 +336,10 @@ class TerminalWatchdog:
             return
         # The terminal still runs: never abandon its hung thread (MetaTrader5 is not
         # reentrant), so no reset_connection.
+        failed = RestartEvent(
+            event.at, RestartReason.STOP_FAILED, event.terminal_path, event.detail
+        )
+        self._save(account_id, AccountRestarts(recent, state.last_relaunch, failed))
         last_failed = self._stop_failed.get(account_id)
         self._stop_failed[account_id] = event.at
         repeated = last_failed is not None and event.at - last_failed < RELAUNCH_WINDOW
@@ -349,9 +355,10 @@ class TerminalWatchdog:
     def _reset_dead(
         self, account_id: int, source: object, event: RestartEvent, state: AccountRestarts
     ) -> None:
-        """Nothing runs at the path: reset the connection; not counted in the budget."""
+        """Nothing runs at the path: reset the connection; not counted in the budget. A call
+        still inside the module is never abandoned here (the list could be wrong)."""
         if isinstance(source, WatchedSource):
-            source.reset_connection()
+            source.reset_connection(abandon=False)
         if _repeats(state.last_event, event):
             logger.debug("Account %s: MT5 connection reset again (%s)", account_id, event.detail)
             return
@@ -365,7 +372,7 @@ class TerminalWatchdog:
 
     def _stop(self, procs: ProcessControl, proc: ProcessId) -> bool:
         if not procs.terminate(proc):
-            return False
+            return not procs.alive(proc)  # it may have exited on its own meanwhile
         waited = 0.0
         while procs.alive(proc) and waited < self._stop_wait_s:
             self._sleep(STOP_POLL_S)

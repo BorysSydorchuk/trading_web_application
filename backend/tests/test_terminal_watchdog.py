@@ -85,9 +85,11 @@ class FakeProcs:
 class FakeSource:
     resets: int = 0
     hung: HungCall | None = None  # the call that hangs in the shared source
+    abandon_flags: list[bool] = field(default_factory=list)
 
-    def reset_connection(self, join_timeout_s: float = 10.0) -> None:
+    def reset_connection(self, join_timeout_s: float = 10.0, abandon: bool = True) -> None:
         self.resets += 1
+        self.abandon_flags.append(abandon)
 
     def hung_call(self) -> HungCall | None:
         return self.hung
@@ -1036,3 +1038,79 @@ def test_skip_and_limit_events_keep_the_last_real_relaunch(
         "skipped_not_ours",
         "2026-12-07T10:05:00Z",
     )
+
+
+# --- review round 3 (2026-12-08) ---------------------------------------------------------------
+
+
+def test_a_failed_stop_is_not_shown_as_a_relaunch(
+    session: Session, exe: Path, data_dir: Path
+) -> None:
+    """The stop is denied: the budget is used, but the status bar must not say «перезапущено»."""
+    account = add_account(session, exe)
+    procs = FakeProcs({OURS}, stuck=True)
+    own(data_dir, exe, OURS)
+
+    watchdog(data_dir, procs).after_sync(
+        session, account, timeout_log(session, account), FakeSource(), AT
+    )
+
+    state = load_state(data_dir)[account.id]
+    assert state.relaunches == (AT,)
+    assert state.last_relaunch is None
+    assert latest_events(data_dir)[account.id].reason == RestartReason.STOP_FAILED
+    shown = terminal_restarts.shown_event(state, AT)
+    assert shown is not None
+    assert shown.reason == RestartReason.STOP_FAILED
+
+
+def test_a_successful_stop_is_shown_as_a_relaunch(
+    session: Session, exe: Path, data_dir: Path
+) -> None:
+    account = add_account(session, exe)
+    own(data_dir, exe, OURS)
+
+    watchdog(data_dir, FakeProcs({OURS})).after_sync(
+        session, account, timeout_log(session, account), FakeSource(), AT
+    )
+
+    last = load_state(data_dir)[account.id].last_relaunch
+    assert last is not None
+    assert last.reason == RestartReason.UNRESPONSIVE
+
+
+def test_a_dead_reset_never_abandons_a_running_call(
+    session: Session, exe: Path, data_dir: Path
+) -> None:
+    """No process seen (maybe the list was wrong): a still-running call must be kept."""
+    account = add_account(session, exe)
+    src = FakeSource()
+
+    watchdog(data_dir, FakeProcs()).after_sync(
+        session, account, timeout_log(session, account), src, AT
+    )
+
+    assert src.abandon_flags == [False]
+
+
+def test_a_process_gone_before_the_stop_counts_as_stopped(
+    session: Session, exe: Path, data_dir: Path
+) -> None:
+    """It exited between the listing and TerminateProcess: the connection is reset."""
+    account = add_account(session, exe)
+
+    class Gone(FakeProcs):
+        def terminate(self, proc: ProcessId) -> bool:
+            self.procs.discard(proc)
+            return False
+
+    own(data_dir, exe, OURS)
+    src = FakeSource()
+    watchdog(data_dir, Gone({OURS})).after_sync(
+        session, account, timeout_log(session, account), src, AT
+    )
+
+    assert src.resets == 1
+    last = load_state(data_dir)[account.id].last_relaunch
+    assert last is not None
+    assert last.reason == RestartReason.UNRESPONSIVE
