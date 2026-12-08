@@ -129,6 +129,8 @@ def week(session: Session, set_now: Callable[..., None]) -> list[Trade]:
         for i in range(5)
     ]
     trades.append(_add(session, account, 4, 15, "-1.0", session="ny", emotion_before="calm"))
+    # a third session, so London is not just «not NY» (complement dedupe, owner 2026-12-09)
+    trades += [_add(session, account, i, 7, "0.2", session="premarket") for i in range(3)]
     return trades
 
 
@@ -224,7 +226,7 @@ def test_insights_per_account_and_unknown_ids(
     created = digest(client)
     other = add_account(session, "Beta", 2)
     assert insights(client, created["id"], other.id)["totals"]["in_stats"]["trades"] == 0
-    assert insights(client, created["id"], week[0].account_id)["totals"]["in_stats"]["trades"] == 11
+    assert insights(client, created["id"], week[0].account_id)["totals"]["in_stats"]["trades"] == 14
     error(client.get("/api/digests/999/insights"), 404, "not_found")
     error(client.get(f"/api/digests/{created['id']}/insights?account_id=999"), 404, "not_found")
 
@@ -787,3 +789,18 @@ def test_money_in_the_answer_fails_grounding() -> None:
     payload = _payload() | {"totals": {"win_rate": "80.00"}}
     problems = grounding_problems(_answer(headline="Втратив 80 USD"), payload, [])
     assert "сума в грошах у тексті" in problems
+
+
+def test_insights_use_options_added_in_the_editor(
+    client: TestClient, session: Session, week: list[Trade]
+) -> None:
+    """Owner 2026-12-09: «Злість» added in the emotions editor showed as «інше значення»."""
+    added = client.post("/api/journal-options/emotion_before", json={"label": "Злість"})
+    assert added.status_code == 201, added.text
+    value = added.json()["value"]
+    for t in week[2:7]:  # 3 London + 2 NY: not the complement of another group
+        t.emotion_before = value
+    session.commit()
+    data = insights(client, digest(client)["id"])
+    assert finding(data, "Емоція до входу", "Злість")["trades"] == 5
+    assert "інше значення" not in json.dumps(data, ensure_ascii=False)

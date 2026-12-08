@@ -73,8 +73,28 @@ function InsightsBody({ insights, forceOpen }: { insights: DigestInsights; force
           </ul>
         </details>
       )}
+      <EmotionsAfter findings={insights.emotions_after ?? []} />
       <WarningLines lines={insights.data_warnings} />
     </div>
+  )
+}
+
+/** Emotion after exit: descriptive groups only (outcome-driven, never ranked). */
+function EmotionsAfter({ findings }: { findings: Finding[] }) {
+  if (findings.length === 0) return null
+  return (
+    <section aria-labelledby="digest-emotions-after" className="flex flex-col gap-1">
+      <h3 id="digest-emotions-after" className="m-0 text-sm font-semibold text-ink">
+        {t.emotionsAfter} <span className="text-xs font-normal text-ink-muted">({t.emotionsAfterHint})</span>
+      </h3>
+      <ul className="m-0 flex list-none flex-col gap-1 p-0">
+        {findings.map((finding) => (
+          <li key={finding.key_label} className="text-sm text-ink-muted">
+            {finding.title}
+          </li>
+        ))}
+      </ul>
+    </section>
   )
 }
 

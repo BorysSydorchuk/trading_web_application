@@ -398,6 +398,7 @@ def test_group_size_and_confidence_count_trades_with_r_only() -> None:
 def test_group_with_some_missing_r_uses_r_count() -> None:
     trades = [trade("1.0", session="london") for _ in range(6)]
     trades += [trade("-1.0", session="ny") for _ in range(3)] + [trade(None, session="ny")]
+    trades += [trade("0.5", session="premarket") for _ in range(3)]  # NY is not «not London»
     ny = find(build_insights(inp(trades)), "Сесія", "Нью-Йорк")
     assert ny is not None
     assert (ny.trades, ny.r_n, ny.small) == (4, 3, True)
@@ -491,3 +492,59 @@ def test_titles_name_the_rest_as_a_sum_not_a_difference() -> None:
     assert ny.rest_trades is not None
     assert ny.rest_sum_r is not None
     assert f"решта угод: {ny.rest_trades}, сума {ny.rest_sum_r:+.2f}R" in ny.title
+
+
+# --- owner review 2026-12-09: emotion after exit, complements, unknown labels ----------------
+
+
+def test_emotion_after_exit_is_descriptive_only() -> None:
+    week = [
+        *(trade("1.0", i, session="london", emotion_after="calm") for i in range(5)),
+        *(trade("-1.0", i, session="ny", emotion_after="revenge") for i in range(5)),
+    ]
+    result = build_insights(inp(week))
+    assert [f for f in result.all_findings if f.dimension == "emotion_after"] == []
+    after = {f.key_label: f for f in result.emotions_after}
+    assert after["Помста"].trades == 5
+    assert after["Помста"].sum_r == D("-5.0")
+    assert not after["Помста"].focusable
+
+
+def test_emotion_before_entry_stays_ranked() -> None:
+    result = build_insights(inp(golden_week()))
+    assert find(result, "Емоція до входу", "Помста") is not None
+
+
+def test_complementary_groups_keep_the_one_with_more_trades() -> None:
+    """Only London and NY traded: NY's «решта» is London. Keep NY (6 trades), drop London (5)."""
+    week = [
+        *(trade("1.5", i, session="london", symbol="EURUSD") for i in range(5)),
+        *(trade("-1.0", i, session="ny", symbol=f"S{i}") for i in range(6)),
+    ]
+    result = build_insights(inp(week))
+    assert find(result, "Сесія", "Нью-Йорк") is not None
+    assert find(result, "Сесія", "Лондон") is None
+
+
+def test_non_complementary_groups_both_stay() -> None:
+    week = [
+        *(trade("1.5", i, session="london") for i in range(5)),
+        *(trade("-1.0", i, session="ny") for i in range(5)),
+        *(trade("0.5", i, session="premarket") for i in range(3)),
+    ]
+    result = build_insights(inp(week))
+    assert find(result, "Сесія", "Нью-Йорк") is not None
+    assert find(result, "Сесія", "Лондон") is not None
+
+
+def test_unknown_option_is_never_a_finding_and_is_reported() -> None:
+    week = [
+        *(trade("-1.0", i, emotion_before="opt_deadbeef") for i in range(5)),
+        *(trade("1.0", i, emotion_before="calm") for i in range(5)),
+    ]
+    result = build_insights(inp(week))
+    assert all("інше значення" not in f.title for f in result.all_findings)
+    assert all("opt_" not in f.title for f in result.all_findings)
+    assert "Емоція до входу: 5 угод зі значенням, якого немає в списку (не в знахідках)." in (
+        result.data_warnings
+    )

@@ -69,6 +69,8 @@ export interface DigestInsights {
   }
   findings: Finding[]
   all_findings: Finding[]
+  /** Owner 2026-12-09: outcome-driven, shown only (never ranked, never a focus); absent in older data. */
+  emotions_after?: Finding[]
   discipline: {
     violations_count: number
     violated_trades: number

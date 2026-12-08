@@ -42,6 +42,8 @@ class Finding:
     # scope total); None for findings that are not groups (execution, trend)
     rest_trades: int | None = None
     rest_sum_r: Decimal | None = None
+    # the rest's trade ids (complement dedupe, owner 2026-12-09); internal, never serialised
+    rest_trade_ids: tuple[int, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -159,3 +161,5 @@ class Insights:
     weeks: tuple[PeriodRow, ...] | None
     previous_focus: FocusReview | None
     data_warnings: tuple[str, ...] = field(default=())
+    # owner 2026-12-09: emotion after exit is outcome-driven: shown, never ranked or a focus
+    emotions_after: tuple[Finding, ...] = field(default=())

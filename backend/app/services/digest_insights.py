@@ -27,6 +27,7 @@ from app.domain.money_text import strip_sizes
 from app.errors import ApiError, config_error
 from app.models import Account, BiasEntry, BiasNote, Digest, Trade
 from app.models.enums import BiasKind, ExcursionStatus
+from app.services.journal_options import effective_journal_fields
 
 type Json = dict[str, Any]
 
@@ -111,8 +112,10 @@ def _local_midnight(day: date, tz: str) -> datetime:
 # --- loading ---------------------------------------------------------------------------------
 
 
-def _labels() -> di.Labels:
-    fields = {f.key: f for f in get_journal_fields().fields}
+def _labels(db: Session) -> di.Labels:
+    """YAML labels plus the options added in the editor (owner 2026-12-09: «Злість» showed as
+    «інше значення» because only the YAML list was read)."""
+    fields = {f.key: f for f in effective_journal_fields(db, get_journal_fields()).fields}
     options: dict[str, dict[str, str]] = {"session": dict(SESSION_LABELS)}
     for name in _OPTION_FIELDS:
         spec = fields.get(name)
@@ -255,7 +258,7 @@ def build_context(db: Session, digest_id: int, account_id: int | None) -> Insigh
         rules = get_rules()
         tz = rules.timezone
         breakeven_r = rules.breakeven_r_threshold
-        labels = _labels()
+        labels = _labels(db)
     except ConfigError as exc:
         raise config_error(exc) from exc
     kind: Literal["weekly", "monthly"] = "monthly" if digest.kind == "monthly" else "weekly"
@@ -429,6 +432,7 @@ def insights_json(ctx: InsightContext, account_id: int | None) -> Json:
         },
         "findings": [finding_json(f) for f in i.findings],
         "all_findings": [finding_json(f) for f in i.all_findings],
+        "emotions_after": [finding_json(f) for f in i.emotions_after],
         "discipline": _discipline(i.discipline),
         "execution": _execution(i.execution),
         "bias": {
