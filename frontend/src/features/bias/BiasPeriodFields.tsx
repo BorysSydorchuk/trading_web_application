@@ -6,29 +6,29 @@ import { NativeSelect } from '@/components/ui/native-select'
 import { uk } from '@/i18n/uk'
 import { cn } from '@/lib/utils'
 import { useBiasNoteByPeriod } from './api'
-import { formatIsoDate } from './period'
-import { BIAS_KINDS, isBiasKind, type BiasKind } from './types'
+import { formatIsoDate, periodLabel } from './period'
+import { BIAS_KINDS, isBiasKind, type BiasKind, type BiasPeriodChoice, type BiasTargets } from './types'
 import type { BiasForm } from './useBiasForm'
 
 const e = uk.bias.editor
 const LABEL = 'text-xs font-medium text-ink-muted'
 
-function periodNote(kind: BiasKind, periodDate: string): string | null {
-  if (periodDate === '') return null
-  if (kind === 'weekly') return e.weekNote(formatIsoDate(periodDate))
-  if (kind === 'monthly') return e.monthNote(formatIsoDate(periodDate))
-  return null
+interface BiasPeriodFieldsProps {
+  form: BiasForm
+  noteId: number | null
+  /** New note: the server's target periods; a kind change moves the date to that kind's target. */
+  targets?: BiasTargets | undefined
 }
 
-/** Kind select + date picker; weekly/monthly show the normalized Monday / 1st. */
-export function BiasPeriodFields({ form, noteId }: { form: BiasForm; noteId: number | null }) {
+/** Kind select + date picker, the resulting period («Тиждень 07–11.12») and, for a new note, previous / current / next. */
+export function BiasPeriodFields({ form, noteId, targets }: BiasPeriodFieldsProps) {
   const id = useId()
   const byPeriod = useBiasNoteByPeriod(form.kind, form.periodDate, form.dateValid)
   const other = byPeriod.data && byPeriod.data.id !== noteId ? byPeriod.data.id : null
   const found = form.serverErrors.existingId ?? other
   // Never point at the note this editor already edits (e.g. a stale 409 after its own create).
   const existingId = found !== noteId ? found : null
-  const note = periodNote(form.kind, form.periodDate)
+  const label = periodLabel(form.kind, form.periodDate)
   const dateError = form.dateError ? e.dateRequired : form.serverErrors.periodDate
   return (
     <div className="flex flex-col gap-2">
@@ -46,7 +46,12 @@ export function BiasPeriodFields({ form, noteId }: { form: BiasForm; noteId: num
             wrapperClassName="w-auto"
             value={form.kind}
             aria-invalid={form.serverErrors.kind ? true : undefined}
-            onChange={(event) => isBiasKind(event.target.value) && form.setKind(event.target.value)}
+            onChange={(event) => {
+              const next = event.target.value
+              if (!isBiasKind(next)) return
+              form.setKind(next)
+              if (targets) form.setDate(targets[next].target)
+            }}
           >
             {BIAS_KINDS.map((kind) => (
               <option key={kind} value={kind}>
@@ -83,7 +88,12 @@ export function BiasPeriodFields({ form, noteId }: { form: BiasForm; noteId: num
           )}
         </div>
       </div>
-      {note && <p className="text-xs text-ink-muted">{note}</p>}
+      {label && (
+        <p className="text-xs text-ink-muted">
+          {e.periodLabel}: <span className="font-semibold text-ink">{label}</span>
+        </p>
+      )}
+      {targets && <PeriodChoice kind={form.kind} choice={targets[form.kind]} periodDate={form.periodDate} onPick={form.setDate} />}
       {existingId !== null && <ExistingNoteNotice id={existingId} kind={form.kind} periodDate={form.periodDate} />}
     </div>
   )
@@ -107,6 +117,46 @@ function ExistingNoteNotice({ id, kind, periodDate }: ExistingNoteNoticeProps) {
         <ExternalLink className="size-3" aria-hidden />
         {e.openExisting}
       </Link>
+    </div>
+  )
+}
+
+interface PeriodChoiceProps {
+  kind: BiasKind
+  choice: BiasPeriodChoice
+  periodDate: string
+  onPick: (isoDate: string) => void
+}
+
+/** Previous / current (target by the time of writing) / next period of the selected kind. */
+function PeriodChoice({ kind, choice, periodDate, onPick }: PeriodChoiceProps) {
+  const options = [
+    { key: 'previous', name: e.periodPrevious, date: choice.previous },
+    { key: 'target', name: e.periodCurrent, date: choice.target },
+    { key: 'next', name: e.periodNext, date: choice.next },
+  ] as const
+  return (
+    <div className="flex flex-col gap-1.5">
+      <div role="group" aria-label={e.periodChoice} className="flex flex-wrap gap-1.5">
+        {options.map((option) => {
+          const pressed = option.date === periodDate
+          return (
+            <button
+              key={option.key}
+              type="button"
+              aria-pressed={pressed}
+              onClick={() => onPick(option.date)}
+              className={cn(
+                'rounded-tile border px-2.5 py-1 text-xs outline-none focus-visible:ring-[3px] focus-visible:ring-ring',
+                pressed ? 'border-lavender bg-lavender-button font-semibold text-lavender' : 'border-line bg-surface text-ink-muted hover:text-ink',
+              )}
+            >
+              {option.name}: {periodLabel(kind, option.date)}
+            </button>
+          )
+        })}
+      </div>
+      <p className="text-xs text-ink-muted">{e.periodAutoHint}</p>
     </div>
   )
 }

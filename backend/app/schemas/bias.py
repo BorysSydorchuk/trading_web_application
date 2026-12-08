@@ -117,6 +117,15 @@ class BiasPeriodStatus(BaseModel):
     note_id: int | None
 
 
+class BiasTargetPeriods(BaseModel):
+    """period_date each kind's status looks up (app.domain.bias_period.target_period)."""
+
+    pre_london: date
+    pre_ny: date
+    weekly: date
+    monthly: date
+
+
 class BiasStatus(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
@@ -126,3 +135,18 @@ class BiasStatus(BaseModel):
     sessions: BiasSessions
     weekly: BiasPeriodStatus
     monthly: BiasPeriodStatus
+    periods: BiasTargetPeriods
+
+
+class BiasPeriodChoiceOut(BaseModel):
+    previous: date
+    target: date  # the period a bias written now belongs to (app.domain.bias_period)
+    next: date
+
+
+class BiasTargets(BaseModel):
+    now: UtcDatetime
+    pre_london: BiasPeriodChoiceOut
+    pre_ny: BiasPeriodChoiceOut
+    weekly: BiasPeriodChoiceOut
+    monthly: BiasPeriodChoiceOut

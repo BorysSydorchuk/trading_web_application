@@ -18,7 +18,18 @@ export interface BiasStatus {
   }>
   weekly: { note_id: number | null }
   monthly: { note_id: number | null }
+  /** period_date each kind looks up (server target_period: after Friday 16:00 the next week). */
+  periods: Record<BiasKind, string>
 }
+
+/** GET /api/bias/targets: the period a note written now is for, with the one before and after. */
+export interface BiasPeriodChoice {
+  previous: string
+  target: string
+  next: string
+}
+
+export type BiasTargets = { now: string } & Record<BiasKind, BiasPeriodChoice>
 
 export const BIAS_DIRECTIONS = ['bullish', 'bearish', 'neutral', 'no_trade'] as const
 export type BiasDirection = (typeof BIAS_DIRECTIONS)[number]

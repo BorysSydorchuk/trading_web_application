@@ -451,6 +451,16 @@ Endpoints:
               pre_ny: { ... } },
   weekly: { note_id | null }, monthly: { note_id | null } }`.
   `remind` = weekday and Brussels now in [from, until) and no note. Used by Головна (cards + "Записати біас") and the sidebar Біас badge (count of `remind: true`), polled every 60 s.
+  Since 2026-12-07 every kind looks up the note of its **target period** (below), not of today's calendar period.
+  `periods: { pre_london, pre_ny, weekly, monthly }` = those target `period_date`s; the Home «Біас» card header shows `periods.weekly` as «Тиждень 07–11.12» (owner 2026-12-07).
+
+### Bias target period (owner 2026-12-07)
+- One backend function: `app.domain.bias_period.target_period(kind, now)`; Brussels local time, DST via zoneinfo. Close = Friday 16:00 Brussels.
+  - weekly: Friday 16:00 .. Sunday 23:59 -> next week's Monday; otherwise this week's Monday.
+  - pre_london / pre_ny: Friday from 16:00, Saturday, Sunday -> next Monday; otherwise that day (Mon-Thu evenings stay on that day).
+  - monthly: from the month's last weekday 16:00 (its last session) -> next month's 1st; otherwise this month's 1st.
+- `GET /api/bias/targets` -> `{ now, pre_london: { previous, target, next }, pre_ny: {...}, weekly: {...}, monthly: {...} }` (dates `YYYY-MM-DD`; daily previous / next skip Saturday and Sunday).
+- The editor (`/bias/new` without `date`) starts on `target` of the kind, shows «Період: Тиждень 07–11.12» and offers «Попередній / Поточний / Наступний»; a kind change on a new note moves to that kind's target. `?date=` still wins (Home header chips, digest «біас наступного періоду»). Existing notes are not moved; POST/PUT accept any period as before.
 
 ### Trades
 - `TradeDetail` and journal list items get `bias_alignment_weekly` and `bias_alignment_monthly` (the effective daily value `bias_alignment` already exists, override wins).

@@ -1,7 +1,9 @@
 """Dashboard bias reminders (docs/api.md M4 "Bias status"; DECISIONS 2026-11-05).
 
 `remind` = a weekday, Brussels now within the bias.yaml window [from, until) and no note
-of that kind for today. Weekly / monthly: the note of the current week / month, if any.
+of that kind for its target period. Every kind looks up the note of its target period
+(`app.domain.bias_period`): after Friday 16:00 the next trading day / week, after the month's
+last session the next month.
 """
 
 from __future__ import annotations
@@ -12,11 +14,18 @@ from sqlalchemy import select, tuple_
 from sqlalchemy.orm import Session
 
 from app.config_files.bias import BiasConfig
-from app.domain.bias_alignment import DAILY_KINDS, month_start, week_start
+from app.domain.bias_alignment import DAILY_KINDS
+from app.domain.bias_period import target_period
 from app.domain.sessions import DEFAULT_TZ, to_local
 from app.models import BiasNote
 from app.models.enums import BiasKind
-from app.schemas.bias import BiasPeriodStatus, BiasSessions, BiasSessionStatus, BiasStatus
+from app.schemas.bias import (
+    BiasPeriodStatus,
+    BiasSessions,
+    BiasSessionStatus,
+    BiasStatus,
+    BiasTargetPeriods,
+)
 
 WEEKDAYS = range(5)  # Monday..Friday
 
@@ -26,12 +35,7 @@ def bias_status(db: Session, config: BiasConfig, now: datetime) -> BiasStatus:
     today = local.date()
     wall = local.time().replace(tzinfo=None)
     weekday = local.weekday() in WEEKDAYS
-    periods = {
-        BiasKind.PRE_LONDON: today,
-        BiasKind.PRE_NY: today,
-        BiasKind.WEEKLY: week_start(today),
-        BiasKind.MONTHLY: month_start(today),
-    }
+    periods = {kind: target_period(kind, now) for kind in BiasKind}
     rows = db.execute(
         select(BiasNote.kind, BiasNote.id).where(
             tuple_(BiasNote.kind, BiasNote.period_date).in_(
@@ -62,4 +66,5 @@ def bias_status(db: Session, config: BiasConfig, now: datetime) -> BiasStatus:
         sessions=BiasSessions.model_validate(sessions),
         weekly=BiasPeriodStatus(note_id=note_ids.get(BiasKind.WEEKLY.value)),
         monthly=BiasPeriodStatus(note_id=note_ids.get(BiasKind.MONTHLY.value)),
+        periods=BiasTargetPeriods.model_validate({k.value: d for k, d in periods.items()}),
     )
