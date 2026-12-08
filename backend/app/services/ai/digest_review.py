@@ -237,9 +237,11 @@ def _journal(t: JournalTexts) -> Json | None:
 
 _FINDING_FIELDS = (
     "id", "kind", "dimension_label", "key_label", "title", "trades", "r_n", "win_rate",
-    "sum_r", "avg_r", "sum_pct", "impact_r", "small", "pooled", "scope_label", "streak",
-    "evidence_trade_ids", "focusable",
+    "sum_r", "avg_r", "sum_pct", "rest_trades", "rest_sum_r", "small", "pooled", "scope_label",
+    "streak", "evidence_trade_ids", "focusable",
 )  # fmt: skip
+# impact_r (the ranking weight, n × mean difference) is not sent: the model quoted it as «R
+# of the other trades» (owner 2026-12-08); the rest is sent as a plain count and sum.
 
 
 def build_payload(
@@ -369,10 +371,30 @@ def _texts(answer: DigestReviewAnswer) -> list[str]:
     return texts
 
 
+# A trade number (owner 2026-12-08): «угода/угоди/угоді/угоду/угодою 14» or «(29)» right after
+# a closing quote. Counted as an id only when it is an evidence trade id of the input.
+_TRADE_WORD = re.compile(r"(?<!\w)(угод(?:а|и|і|у|ою)\s+)(\d+)(?![\d.,]\d)", re.IGNORECASE)
+_QUOTED_ID = re.compile(r"([»\"”]\s*\()(\d+)(\))")
+
+
+def mark_trade_ids(text: str, ids: set[int]) -> str:
+    """``text`` with trade references written as «#14» (never read as numbers)."""
+
+    def mark(m: re.Match[str]) -> str:
+        return f"{m.group(1)}#{m.group(2)}" if int(m.group(2)) in ids else m.group(0)
+
+    def mark_quoted(m: re.Match[str]) -> str:
+        return f"{m.group(1)}#{m.group(2)}{m.group(3)}" if int(m.group(2)) in ids else m.group(0)
+
+    return _QUOTED_ID.sub(mark_quoted, _TRADE_WORD.sub(mark, text))
+
+
 def _number_problems(texts: Iterable[str], payload: Mapping[str, Any]) -> list[str]:
     allowed = allowed_numbers(payload)
+    ids = evidence_ids(payload)
+    marked = [mark_trade_ids(t, ids) for t in texts]
     bad = sorted(
-        {f"{w.sign}{w.value}" for t in texts for w in _numbers(t) if not _grounded(w, allowed)}
+        {f"{w.sign}{w.value}" for t in marked for w in _numbers(t) if not _grounded(w, allowed)}
     )
     return [f"число не з вхідних даних: {n}" for n in bad]
 

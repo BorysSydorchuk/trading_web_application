@@ -219,9 +219,8 @@ DIMENSIONS: tuple[Dimension, ...] = (
         _option("emotion_after"),
         kind="emotion",
     ),
-    Dimension(
-        "exit_reason", "Причина виходу", lambda t: _one(t.exit_reason), _option("exit_reason")
-    ),
+    # No exit-reason dimension (owner 2026-12-08): SL / TP groups are defined by the outcome
+    # («SL → win rate 0%» is a tautology); exit reasons live in the execution analysis only.
     Dimension(
         "bias_alignment",
         "Біас",
@@ -356,14 +355,19 @@ def _streak(dim: Dimension, key: Key, inp: InsightInput, negative: bool) -> int 
 
 
 def _title(
-    dim: Dimension, label: str, members: Sequence[InsightTrade], impact: Decimal, scope: str
+    dim: Dimension,
+    label: str,
+    members: Sequence[InsightTrade],
+    rest: Sequence[InsightTrade],
+    scope: str,
 ) -> str:
     rs = _r_values(members)
     rate = _win_rate(members)
     rate_text = "—" if rate is None else f"{rate.quantize(Decimal(1))}%"
+    rest_r = sum(_r_values(rest), ZERO)
     return (
         f"{dim.label} «{label}» ({scope}): угод {len(members)}, сума {_fmt(sum(rs, ZERO), True)}R, "
-        f"win rate {rate_text}; проти решти угод {_fmt(impact, True)}R"
+        f"win rate {rate_text}; решта угод: {len(rest)}, сума {_fmt(rest_r, True)}R"
     )
 
 
@@ -390,7 +394,7 @@ def _group_finding(dim: Dimension, key: Key, inp: InsightInput) -> Finding | Non
         key=key,
         dimension_label=dim.label,
         key_label=label,
-        title=_title(dim, label, members, impact, scope),
+        title=_title(dim, label, members, rest, scope),
         trades=len(members),
         r_n=n,
         win_rate=_win_rate(members),
@@ -405,6 +409,8 @@ def _group_finding(dim: Dimension, key: Key, inp: InsightInput) -> Finding | Non
         streak=_streak(dim, key, inp, negative=impact < 0),
         evidence_trade_ids=tuple(t.id for t in members),
         focusable=impact < 0,
+        rest_trades=len(rest),
+        rest_sum_r=sum(_r_values(rest), ZERO),
     )
 
 

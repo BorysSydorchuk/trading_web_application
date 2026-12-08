@@ -38,6 +38,10 @@ class Finding:
     streak: int | None
     evidence_trade_ids: tuple[int, ...]
     focusable: bool
+    # owner 2026-12-08: «решта» = the same scope and period minus the group (group + rest =
+    # scope total); None for findings that are not groups (execution, trend)
+    rest_trades: int | None = None
+    rest_sum_r: Decimal | None = None
 
 
 @dataclass(frozen=True)

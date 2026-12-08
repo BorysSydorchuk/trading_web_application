@@ -426,3 +426,68 @@ def test_breakeven_threshold_comes_from_the_input() -> None:
 def test_zero_r_winner_with_mfe_counts_left_r() -> None:
     e = build_insights(inp([trade("0", mfe_r=D("1.0"), win=True)])).execution
     assert e.mfe_left_r == D("1.0")
+
+
+# --- owner review 2026-12-08: outcome groups, «решта» ----------------------------------------
+
+
+def _with_exit_reasons(trades: list[InsightTrade]) -> list[InsightTrade]:
+    """Every loser exits at SL and every winner at TP: a group defined by the outcome."""
+    return [
+        trade(
+            str(t.r),
+            (t.day - MONDAY).days,
+            session=t.session,
+            symbol=t.symbol,
+            exit_reason="sl" if t.r is not None and t.r < 0 else "tp",
+        )
+        for t in trades
+    ]
+
+
+def test_outcome_groups_are_never_findings() -> None:
+    """«SL → win rate 0%» is a tautology: exit reasons stay in the execution analysis only."""
+    result = build_insights(inp(_with_exit_reasons(golden_week())))
+    assert [f for f in result.all_findings if f.dimension == "exit_reason"] == []
+    assert result.execution.losers_full_sl.trades + result.execution.losers_early.trades > 0
+
+
+def _pool_totals(
+    f: Finding, current: list[InsightTrade], lookback: tuple[PeriodTrades, ...]
+) -> tuple[int, Decimal]:
+    pool = [*current, *(t for p in lookback for t in p.trades)] if f.pooled else current
+    return len(pool), sum((t.r for t in pool if t.r is not None), D(0))
+
+
+def test_group_plus_rest_is_the_scope_total_for_every_group() -> None:
+    week = [*golden_week(), trade("-1.0", 1, symbol="USDJPY", session="london")]
+    past = tuple(
+        PeriodTrades(
+            label=f"w{i}",
+            trades=tuple(
+                [trade("-1.0", -7 * (i + 1), symbol="USDJPY") for _ in range(2)]
+                + [trade("1.0", -7 * (i + 1), symbol="EURUSD", session="london")]
+            ),
+        )
+        for i in range(3)
+    )
+    result = build_insights(inp(week, lookback=past))
+    groups = [f for f in result.all_findings if f.rest_trades is not None]
+    assert groups
+    assert any(f.pooled for f in groups)
+    for f in groups:
+        assert f.rest_trades is not None
+        assert f.rest_sum_r is not None
+        trades, sum_r = _pool_totals(f, week, past)
+        assert f.trades + f.rest_trades == trades, f.title
+        assert f.sum_r + f.rest_sum_r == sum_r, f.title
+
+
+def test_titles_name_the_rest_as_a_sum_not_a_difference() -> None:
+    result = build_insights(inp(golden_week()))
+    ny = find(result, "Сесія", "Нью-Йорк")
+    assert ny is not None
+    assert "проти решти" not in ny.title
+    assert ny.rest_trades is not None
+    assert ny.rest_sum_r is not None
+    assert f"решта угод: {ny.rest_trades}, сума {ny.rest_sum_r:+.2f}R" in ny.title
