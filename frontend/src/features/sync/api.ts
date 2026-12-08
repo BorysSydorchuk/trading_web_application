@@ -33,6 +33,8 @@ export interface SyncStatusRow {
 export const RESTART_REASONS = ['dead', 'unresponsive', 'empty_history'] as const
 /** How long the status bar chip says «Термінал перезапущено». */
 export const RESTART_SHOWN_MS = 30 * 60_000
+/** How long the details panel keeps the latest watchdog event (relaunch or skip). */
+export const RESTART_DETAILS_MS = 24 * 60 * 60_000
 
 export interface SyncStatusList {
   items: SyncStatusRow[]

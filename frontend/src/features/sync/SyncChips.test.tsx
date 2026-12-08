@@ -101,6 +101,14 @@ describe('SyncChips: terminal watchdog (2026-12-08)', () => {
     expect(screen.queryByRole('button', { name: new RegExp(uk.sync.terminalRestarted) })).not.toBeInTheDocument()
   })
 
+  it('a watchdog event older than a day is not shown in the details', async () => {
+    serve([mt5({ terminal_restarted_at: '2026-01-01T10:00:00Z', terminal_restart_reason: 'limit_reached' })], 'mt5')
+    const { user } = renderWithProviders(<SyncChips />)
+    await user.click(await screen.findByRole('button', { name: /MT Acc/ }))
+    const details = await screen.findByRole('dialog')
+    expect(within(details).queryByText(uk.sync.details.terminalRestart)).not.toBeInTheDocument()
+  })
+
   it('sl_lookup_pending has its own warning text', () => {
     expect(syncErrorText('sl_lookup_pending', 'mt5')).toBe(uk.sync.errors.sl_lookup_pending)
   })

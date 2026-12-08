@@ -7,6 +7,7 @@ import { cn } from '@/lib/utils'
 import type { AccountPlatform } from '@/features/accounts/types'
 import {
   knownSyncState,
+  RESTART_DETAILS_MS,
   RESTART_REASONS,
   RESTART_SHOWN_MS,
   useSyncPlatforms,
@@ -83,6 +84,13 @@ function recentlyRestarted(row: SyncStatusRow, nowMs: number): boolean {
   if (!at || !reason || !(RESTART_REASONS as readonly string[]).includes(reason)) return false
   const then = Date.parse(at)
   return !Number.isNaN(then) && nowMs - then <= RESTART_SHOWN_MS
+}
+
+/** The latest watchdog event is recent enough for the details panel (24 h). */
+function recentRestartEvent(row: SyncStatusRow, nowMs: number): boolean {
+  if (!row.terminal_restarted_at || !row.terminal_restart_reason) return false
+  const then = Date.parse(row.terminal_restarted_at)
+  return !Number.isNaN(then) && nowMs - then <= RESTART_DETAILS_MS
 }
 
 function stateLabel(state: string): string {
@@ -168,14 +176,23 @@ function SyncChip({ row, nowMs, platform }: SyncChipProps) {
         </button>
       </PopoverTrigger>
       <PopoverContent side="top" align="start" className="w-80 text-xs">
-        <SyncDetails row={row} platform={platform} />
+        <SyncDetails row={row} platform={platform} nowMs={nowMs} />
       </PopoverContent>
     </Popover>
   )
 }
 
-function SyncDetails({ row, platform }: { row: SyncStatusRow; platform: AccountPlatform | undefined }) {
+function SyncDetails({
+  row,
+  platform,
+  nowMs,
+}: {
+  row: SyncStatusRow
+  platform: AccountPlatform | undefined
+  nowMs: number
+}) {
   const d = s.details
+  const restartEvent = recentRestartEvent(row, nowMs)
   const state = knownSyncState(row.state)
   // Warning (sync worked, something needs attention) is amber; any error kept on the row is red.
   const isWarning =
@@ -213,13 +230,13 @@ function SyncDetails({ row, platform }: { row: SyncStatusRow; platform: AccountP
         <DetailRow label={d.openPositions}>
           <span className="num">{row.open_positions ?? uk.common.empty}</span>
         </DetailRow>
-        {row.terminal_restarted_at && row.terminal_restart_reason && (
+        {restartEvent && row.terminal_restarted_at && (
           <DetailRow label={d.terminalRestart}>
             <TimeValue value={row.terminal_restarted_at} />
           </DetailRow>
         )}
       </dl>
-      {row.terminal_restarted_at && row.terminal_restart_reason && (
+      {restartEvent && row.terminal_restart_reason && (
         <p className="text-warning">
           {s.terminalRestartReason[row.terminal_restart_reason] ?? s.terminalRestarted}
         </p>
