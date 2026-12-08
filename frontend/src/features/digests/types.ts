@@ -1,4 +1,5 @@
 /** Digests API types (docs/api.md "## M6", backend/tests/test_digests_api.py). Decimals are strings. */
+import type { AiReview } from './reviewTypes'
 
 export const DIGEST_KINDS = ['weekly', 'monthly'] as const
 export type DigestKind = (typeof DIGEST_KINDS)[number]
@@ -226,6 +227,8 @@ export interface Digest {
   ai_summary_stale_at?: string | null
   /** The saved summary holds currency amounts: never shown as a normal one. */
   ai_summary_has_money: boolean
+  /** Digest AI review (owner 2026-12-07); null until generated. Old `ai_summary` shows only while null. */
+  ai_review: AiReview | null
   reviewed: boolean
   /** UTC ISO or null. */
   reviewed_at: string | null

@@ -49,6 +49,8 @@ class DigestOut(BaseModel):
     ai_summary_stale_at: UtcDatetime | None
     # The stored summary holds currency amounts (owner 2026-12-01: % and R only).
     ai_summary_has_money: bool
+    # Owner 2026-12-07: structured AI review (docs/api.md «Digest AI review»), null until made.
+    ai_review: dict[str, Any] | None = None
     reviewed: bool
     reviewed_at: UtcDatetime | None
     viewed_at: UtcDatetime | None

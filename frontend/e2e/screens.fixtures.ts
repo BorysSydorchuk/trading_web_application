@@ -222,7 +222,7 @@ export const MONTHLY_DIGEST = {
   what_to_fix: 'Два входи в NY поза дозволеною сесією; один перезахід після SL.',
   focus_next: 'Тільки Лондон для EURUSD, перезахід лише після нового фракталу.',
   ai_summary: 'Жовтень у плюсі: +4.14%, сума +11.3R. Найкраще працює IFVG M5 від FVG H1 у Лондоні (WR 64%). Порушення сесії: 2 угоди.',
-  ai_summary_stale_at: null, ai_summary_has_money: false, reviewed: true, reviewed_at: '2026-11-02T08:30:00Z', viewed_at: '2026-11-02T08:20:00Z', next_bias_note_id: 38,
+  ai_summary_stale_at: null, ai_summary_has_money: false, ai_review: null, reviewed: true, reviewed_at: '2026-11-02T08:30:00Z', viewed_at: '2026-11-02T08:20:00Z', next_bias_note_id: 38,
   metrics: {
     currency: 'USD',
     combined: block({ trades: 22, wins: 12, pnl: '1241.20', pct: '4.1373', wr: '54.5455', r: '11.3000', dd: '410.00', violations: 3 }),
@@ -361,4 +361,42 @@ export const AI_MODELS = {
     { id: 'claude-opus-5-5', label: 'Claude Opus 5.5', approx_usd: { trade_extraction: '0.08', bias_extraction: '0.07', digest_summary: '0.25' } },
   ],
   defaults: { trade_extraction: 'claude-sonnet-5-5', bias_extraction: 'claude-sonnet-5-5', digest_summary: 'claude-opus-5-5' },
+}
+
+const finding = (id: string, kind: string, title: string, trades: number, sumR: string, extra: Record<string, unknown> = {}) => ({
+  id, kind, dimension_label: 'Сесія', key_label: 'Лондон', title, trades, r_n: trades, win_rate: '50.00', sum_r: sumR,
+  avg_r: '0.50', sum_pct: '1.00', impact_r: sumR, score: '1.00', small: false, pooled: false, streak: null,
+  evidence_trade_ids: [21, 22], focusable: true, ...extra,
+})
+const tradesSumR = (trades: number, sum_r: string) => ({ trades, sum_r })
+
+/** GET /api/digests/6/insights: the deterministic findings of the monthly digest (owner 2026-12-07). */
+export const MONTHLY_INSIGHTS = {
+  scope: { account_id: null, label: 'Усі рахунки' }, kind: 'monthly', period_label: 'жовтень 2026', lookback_label: 'за 3 місяці',
+  totals: {
+    in_stats: { label: 'у статистиці', trades: 22, r_n: 22, sum_r: '11.30', win_rate: '54.55', sum_pct: '4.14' },
+    with_excluded: { label: 'з виключеними', trades: 22, sum_pct: '4.14' },
+  },
+  findings: [],
+  all_findings: [
+    finding('f1', 'worked', 'Лондон: 12 угод, +9.40R, на 6.10R краще за решту.', 12, '9.40', { streak: 3 }),
+    finding('f2', 'cost', 'Нью-Йорк поза дозволеною сесією: 3 угоди, −2.60R.', 3, '-2.60', { small: true }),
+  ],
+  discipline: {
+    violations_count: 3, violated_trades: 3, violated_sum_r: '-2.60', clean_trades: 19, clean_sum_r: '13.90',
+    top_violation: { label: 'Сесія не дозволена', trades: 2, sum_r: '-2.00' }, by_type: [],
+  },
+  execution: {
+    winners_with_mfe: 0, avg_mfe_r: null, avg_realized_r: null, mfe_left_r: null,
+    losers_full_sl: tradesSumR(0, '0.00'), losers_early: tradesSumR(0, '0.00'),
+    planned_rr: { trades: 0, avg_planned_rr: null, avg_realized_r: null },
+  },
+  bias: { days_with_bias: 0, days_marked: 0, days_correct: 0, days_wrong: 0, days_mixed: 0, aligned: tradesSumR(0, '0.00'), counter: tradesSumR(0, '0.00') },
+  trend: { periods: [], streaks: [] },
+  weeks: null,
+  previous_focus: {
+    rule: 'Не перезаходити після SL без нового фракталу', metric: 'Сума R перезаходів',
+    baseline: tradesSumR(3, '-2.10'), measured: tradesSumR(1, '-0.40'), verdict: 'покращилось',
+  },
+  data_warnings: [],
 }

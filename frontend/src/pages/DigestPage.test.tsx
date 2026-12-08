@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest'
 import { FIXTURE_BIAS_CONFIG, fixtureBiasNote } from '@/features/bias/bias.fixture'
 import type { BiasNoteInput } from '@/features/bias/types'
 import { fixtureBlock, fixtureDigest } from '@/features/digests/digest.fixture'
+import { fixtureAiReview, fixtureAnswer, fixtureFinding, fixtureInsights } from '@/features/digests/review.fixture'
 import type { Digest, ReviewInput } from '@/features/digests/types'
 import { uk } from '@/i18n/uk'
 import { renderWithProviders } from '@/test/render'
@@ -225,7 +226,7 @@ describe('DigestPage', () => {
     expect(within(alert).getByText(uk.errors[code])).toBeInTheDocument()
   })
 
-  it('shows the AI summary text when present, with «Оновити підсумок»', async () => {
+  it('shows an old AI summary text read-only, with «Оновити»', async () => {
     serveDigest(fixtureDigest({ ai_summary: 'Три збиткові угоди після 15:00.' }))
     render()
     expect(await screen.findByText('Три збиткові угоди після 15:00.')).toBeInTheDocument()
@@ -238,7 +239,7 @@ describe('DigestPage', () => {
     let posts = 0
     serveDigest()
     mockApi(
-      http.post('/api/digests/:id/ai-summary', () => {
+      http.post('/api/digests/:id/ai-review', () => {
         posts += 1
         return HttpResponse.json(fixtureDigest())
       }),
@@ -251,13 +252,18 @@ describe('DigestPage', () => {
     expect(posts).toBe(0)
   })
 
-  it('posts once on «Підсумок від ШІ» and renders the returned summary', async () => {
+  it('posts once on «Огляд від ШІ», renders the returned review and recounts the findings', async () => {
     const posted: string[] = []
+    let insightCalls = 0
     serveDigest()
     mockApi(
-      http.post('/api/digests/:id/ai-summary', ({ params }) => {
+      http.post('/api/digests/:id/ai-review', ({ params }) => {
         posted.push(String(params.id))
-        return HttpResponse.json(fixtureDigest({ ai_summary: 'Рядок 1.\nРядок 2.' }))
+        return HttpResponse.json(fixtureDigest({ ai_review: fixtureAiReview() }))
+      }),
+      http.get('/api/digests/:id/insights', () => {
+        insightCalls += 1
+        return HttpResponse.json(fixtureInsights())
       }),
       http.get('/api/digests', () => HttpResponse.json({ items: [] })),
       http.get('/api/digests/suggestion', () => HttpResponse.json({ weekly: null, monthly: null })),
@@ -265,9 +271,10 @@ describe('DigestPage', () => {
     const { user } = render()
     await user.click(await screen.findByRole('button', { name: uk.digests.ai.generate }))
     const section = aiSection()
-    const text = await within(section).findByText(/Рядок 1\./)
-    expect(text).toHaveClass('whitespace-pre-line')
-    expect(within(section).getByRole('button', { name: uk.digests.ai.refresh })).toBeEnabled()
+    expect(await within(section).findByText(fixtureAnswer().headline)).toBeInTheDocument()
+    // the button stays pending until the insights refetch settles
+    expect(await within(section).findByRole('button', { name: uk.digests.ai.refresh })).toBeEnabled()
+    await waitFor(() => expect(insightCalls).toBe(2))
     expect(within(section).queryByText(uk.digests.ai.empty)).not.toBeInTheDocument()
     expect(posted).toEqual([String(fixtureDigest().id)])
   })
@@ -281,7 +288,7 @@ describe('DigestPage', () => {
   ] as const)('shows %s inline and as a toast (%#)', async (code, status, details, message) => {
     serveDigest()
     mockApi(
-      http.post('/api/digests/:id/ai-summary', () =>
+      http.post('/api/digests/:id/ai-review', () =>
         HttpResponse.json({ error: { code, message: code, details } }, { status }),
       ),
     )
@@ -291,5 +298,16 @@ describe('DigestPage', () => {
     expect(await within(section).findByRole('alert')).toHaveTextContent(message)
     await waitFor(() => expect(screen.getAllByText(message)).toHaveLength(2))
     expect(within(section).getByRole('button', { name: uk.digests.ai.generate })).toBeEnabled()
+  })
+
+  it('a review that failed its check opens the deterministic findings', async () => {
+    serveDigest(fixtureDigest({ ai_review: fixtureAiReview({ status: 'failed_grounding', problems: ['Число 7.5 не з даних.'] }) }))
+    mockApi(http.get('/api/digests/:id/insights', () => HttpResponse.json(fixtureInsights({ all_findings: [fixtureFinding()] }))))
+    render()
+    await screen.findByRole('heading', { name: 'Тиждень 9–15 лист. 2026' })
+    expect(within(aiSection()).getByText(uk.digests.ai.failed)).toBeInTheDocument()
+    const summary = await screen.findByText(uk.digests.insights.count(1))
+    expect(summary.closest('details')).toHaveAttribute('open')
+    expect(screen.getByRole('link', { name: uk.digests.ai.tradeChipLabel(45) })).toBeVisible()
   })
 })

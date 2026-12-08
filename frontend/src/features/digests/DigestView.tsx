@@ -5,12 +5,13 @@ import { Button } from '@/components/ui/button'
 import { uk } from '@/i18n/uk'
 import { formatDateTimeBrussels } from '@/lib/time'
 import { AccountPctLine } from './AccountPctLine'
-import { AiSummarySection } from './AiSummarySection'
+import { AiReviewSection } from './AiReviewSection'
 import { useRegenerateDigest, useReportViewed } from './api'
 import { BreakdownTables } from './BreakdownTables'
 import { DigestCharts } from './charts/DigestCharts'
 import { AccountTotalLine, ExcludedTrades } from './ExcludedTrades'
 import { ExcursionsCard } from './ExcursionsCard'
+import { FindingsSection } from './FindingsSection'
 import { formatDateBrussels, formatPeriod, missingRPath } from './format'
 import { MetricBlockCard } from './MetricBlockCard'
 import { NextPeriodBias } from './NextPeriodBias'
@@ -28,7 +29,8 @@ export function DigestView({ digest }: { digest: Digest }) {
   return (
     <div className="flex flex-col gap-6">
       <DigestHeader digest={digest} />
-      <AiSummarySection digest={digest} />
+      <AiReviewSection digest={digest} />
+      <FindingsSection digest={digest} forceOpen={digest.ai_review?.status === 'failed_grounding'} />
       <div className="grid gap-4 lg:grid-cols-2 2xl:grid-cols-3">
         <MetricBlockCard
           title={uk.digests.blocks.combined}
