@@ -25,6 +25,7 @@ import threading
 import time
 from collections.abc import Callable, Iterable
 from decimal import Decimal
+from pathlib import Path
 from typing import Any, Protocol, cast
 
 from pydantic import SecretStr
@@ -278,6 +279,10 @@ class RealMt5Source:
         # Thread of the last module call; after a timeout it may still be inside the module.
         self._thread: threading.Thread | None = None
         self._thread_what = ""  # label of that call, for the hung-call message
+        self._exe: Path | None = None  # terminal of the current connection
+        # Terminal whose call timed out (the guard is source-wide: the watchdog must know
+        # which terminal hangs before it blames the account whose connect was refused).
+        self._hung_exe: Path | None = None
 
     # -- plumbing ---------------------------------------------------------------
 
@@ -350,6 +355,7 @@ class RealMt5Source:
         except Mt5Error as exc:
             if exc.code is Mt5ErrorCode.TIMEOUT:
                 self._broken = exc
+                self._hung_exe = self._exe
             raise
         except Exception as exc:  # the C extension raising: keep a short, masked message
             raise Mt5Error(
@@ -401,6 +407,8 @@ class RealMt5Source:
         # A timed-out call still inside the module: refuse, keep the broken state.
         self._ensure_idle()
         self._broken = None
+        self._hung_exe = None
+        self._exe = exe
         logger.info("MT5 connect: %s login=%s server=%s", exe, login, server)
         before = self._windows.snapshot(exe) if self._windows is not None else set()
 
@@ -459,7 +467,12 @@ class RealMt5Source:
         self._thread = None
         self._thread_what = ""
         self._broken = None
+        self._hung_exe = None
         self._connected = False
+
+    def hung_terminal(self) -> Path | None:
+        """The terminal whose call timed out and has not been reset/reconnected since."""
+        return self._hung_exe
 
     def shutdown(self) -> None:
         if self._module is None:

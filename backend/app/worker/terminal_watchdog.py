@@ -79,8 +79,12 @@ class Watchdog(Protocol):
 
 
 @runtime_checkable
-class ResettableSource(Protocol):
+class WatchedSource(Protocol):
+    """`RealMt5Source`: its connection state can be reset, and it knows which terminal hangs."""
+
     def reset_connection(self, join_timeout_s: float = ...) -> None: ...
+
+    def hung_terminal(self) -> Path | None: ...
 
 
 @dataclass(frozen=True)
@@ -134,6 +138,12 @@ class TerminalWatchdog:
             return
         running = procs.processes_of(exe)
         state = load_state(self._data_dir).get(account.id, AccountRestarts())
+        if _hangs_elsewhere(source, exe, log):
+            logger.debug(
+                "Account %s: timeout caused by another terminal's hung call; not judged",
+                account.id,
+            )
+            return
         trigger = self._trigger(session, account, log, running, state)
         if trigger is None:
             return
@@ -203,7 +213,7 @@ class TerminalWatchdog:
         event: RestartEvent,
     ) -> None:
         stopped = [self._stop(procs, proc) for proc in sorted(running, key=lambda p: p.pid)]
-        if isinstance(source, ResettableSource):
+        if isinstance(source, WatchedSource):
             source.reset_connection()
         logger.warning(
             "Account %s: MT5 terminal %s relaunched (%s); the next sync starts it hidden",
@@ -239,6 +249,22 @@ class TerminalWatchdog:
             return
         logger.warning(msg, *args)
         save_account(self._data_dir, account_id, AccountRestarts(state.relaunches, event))
+
+
+def _same_path(a: Path, b: Path) -> bool:
+    try:
+        return a.resolve() == b.resolve()
+    except OSError:
+        return str(a).casefold() == str(b).casefold()
+
+
+def _hangs_elsewhere(source: object, exe: Path, log: SyncLog) -> bool:
+    """A timeout while another terminal's call still hangs in the shared source: the hung-call
+    guard refused this account's connect, its own terminal may be fine."""
+    if log.error_code != Mt5ErrorCode.TIMEOUT.value or not isinstance(source, WatchedSource):
+        return False
+    hung = source.hung_terminal()
+    return hung is not None and not _same_path(hung, exe)
 
 
 def _terminal_exe(account: Account) -> Path | None:

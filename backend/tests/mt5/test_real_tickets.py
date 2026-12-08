@@ -124,3 +124,20 @@ def test_reset_connection_without_module_is_a_no_op() -> None:
     from app.mt5.real import RealMt5Source
 
     RealMt5Source(None).reset_connection(join_timeout_s=0)
+
+
+def test_hung_terminal_names_the_terminal_of_the_timed_out_call(terminal: Path) -> None:
+    fake = FakeMt5()
+    src, _ = make_source(fake, call_timeout_s=0.05)
+    assert src.hung_terminal() is None
+    connect(src, terminal)
+    fake.hang = threading.Event()
+    try:
+        with pytest.raises(Mt5Error):
+            src.deals(0, 1)
+        assert src.hung_terminal() == terminal
+    finally:
+        fake.hang.set()
+    fake.hang = None
+    src.reset_connection(join_timeout_s=2)
+    assert src.hung_terminal() is None

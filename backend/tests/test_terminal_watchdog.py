@@ -70,9 +70,13 @@ class FakeProcs:
 @dataclass
 class FakeSource:
     resets: int = 0
+    hung: Path | None = None  # terminal whose call hangs in the shared source
 
     def reset_connection(self, join_timeout_s: float = 10.0) -> None:
         self.resets += 1
+
+    def hung_terminal(self) -> Path | None:
+        return self.hung
 
 
 @pytest.fixture(autouse=True)
@@ -229,6 +233,35 @@ def test_relaunch_on_timeout_stops_our_terminal_and_resets_the_connection(
     assert f"Account {account.id}" in caplog.text
     assert str(exe) in caplog.text
     assert "unresponsive: timeout" in caplog.text
+
+
+def test_a_timeout_caused_by_another_terminals_hung_call_triggers_nothing(
+    session: Session, exe: Path, data_dir: Path, tmp_path: Path
+) -> None:
+    """The hung-call guard is source-wide: account B fails with «previous MT5 call still
+    running» while account A's terminal hangs. B's healthy terminal must not be stopped."""
+    account = add_account(session, exe)
+    procs = FakeProcs({OURS})
+    own(data_dir, exe, OURS)
+    src = FakeSource(hung=tmp_path / "other" / "terminal64.exe")
+
+    watchdog(data_dir, procs).after_sync(session, account, timeout_log(session, account), src, AT)
+
+    assert (procs.terminated, src.resets) == ([], 0)
+    assert account.id not in latest_events(data_dir)
+
+
+def test_a_timeout_of_this_terminals_own_hung_call_relaunches(
+    session: Session, exe: Path, data_dir: Path
+) -> None:
+    account = add_account(session, exe)
+    procs = FakeProcs({OURS})
+    own(data_dir, exe, OURS)
+    src = FakeSource(hung=exe)
+
+    watchdog(data_dir, procs).after_sync(session, account, timeout_log(session, account), src, AT)
+
+    assert procs.terminated == [OURS]
 
 
 def test_ipc_timeout_on_initialize_is_unresponsive(
