@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 from dataclasses import replace
 from datetime import date, datetime
+from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, Depends, Query, Response, status
@@ -13,6 +14,7 @@ from sqlalchemy.orm import Session
 from app.api.ai import (
     ai_call_error,
     extraction_settings,
+    get_ai_debug_dir,
     get_key_tracker,
     get_model_client,
     get_usage_log,
@@ -156,15 +158,17 @@ def create_ai_review(
     db: Session = Depends(get_db),
     client: ModelClient | None = Depends(get_model_client),
     usage_log: UsageLog = Depends(get_usage_log),
+    debug_dir: Path = Depends(get_ai_debug_dir),
     key_tracker: KeyStatusTracker = Depends(get_key_tracker),
     now: datetime = Depends(utc_now),
 ) -> schemas.DigestOut:
     """Structured AI review on all accounts (docs/api.md «Digest AI review»).
 
     Order: 404 → 409 no_trades → 422 unknown model → 503 ai_not_configured → AI call
-    (502 ai_error leaves the stored review unchanged). A grounding failure is stored as
-    ``failed_grounding`` (200), never retried; it keeps an earlier ``ok`` review's next focus.
-    The stale mark stays when the digest was recomputed during the call.
+    (502 ai_error only for a failed call: auth, timeout, ...; it leaves the stored review
+    unchanged). A bad answer (shape or grounding) gets one more call; a second failure is
+    stored as ``failed_schema`` / ``failed_grounding`` (200) and keeps an earlier ``ok``
+    review's next focus. The stale mark stays when the digest was recomputed during the call.
     """
     inp = review_service.review_input(db, digest_id)
     db.rollback()  # no transaction stays open during the (slow) AI call
@@ -178,7 +182,12 @@ def create_ai_review(
     settings = one_off_settings(replace(extraction_settings(), primary_model=model), requested)
     try:
         outcome = review_digest(
-            inp.payload, inp.raw_keys, client=client, settings=settings, usage_log=usage_log
+            inp.payload,
+            inp.raw_keys,
+            client=client,
+            settings=settings,
+            usage_log=usage_log,
+            debug_dir=debug_dir,
         )
     except ExtractionFailed as exc:
         raise ai_call_error(exc, key_tracker) from None

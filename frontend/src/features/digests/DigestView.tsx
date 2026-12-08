@@ -30,7 +30,7 @@ export function DigestView({ digest }: { digest: Digest }) {
     <div className="flex flex-col gap-6">
       <DigestHeader digest={digest} />
       <AiReviewSection digest={digest} />
-      <FindingsSection digest={digest} forceOpen={digest.ai_review?.status === 'failed_grounding'} />
+      <FindingsSection digest={digest} forceOpen={digest.ai_review != null && digest.ai_review.status !== 'ok'} />
       <div className="grid gap-4 lg:grid-cols-2 2xl:grid-cols-3">
         <MetricBlockCard
           title={uk.digests.blocks.combined}

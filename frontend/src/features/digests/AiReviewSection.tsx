@@ -82,7 +82,7 @@ export function AiReviewSection({ digest }: { digest: Digest }) {
 function ReviewBody({ digest }: { digest: Digest }) {
   const aiReview = digest.ai_review ?? null
   if (aiReview !== null) {
-    if (aiReview.status === 'failed_grounding' || aiReview.answer === null) return <FailedReview review={aiReview} />
+    if (aiReview.status !== 'ok' || aiReview.answer === null) return <FailedReview review={aiReview} />
     return <ReviewAnswerView answer={aiReview.answer} kind={digest.kind} />
   }
   if (!digest.ai_summary) return <p className="m-0 text-sm text-ink-muted">{t.empty}</p>
@@ -95,7 +95,7 @@ function ReviewBody({ digest }: { digest: Digest }) {
   )
 }
 
-/** The answer failed the backend grounding check: not shown; the deterministic findings open below. */
+/** The answer failed the backend check (format or grounding) twice: not shown; the deterministic findings open below. */
 function FailedReview({ review }: { review: AiReview }) {
   return (
     <div className="flex flex-col gap-1.5">

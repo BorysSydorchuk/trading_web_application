@@ -109,8 +109,10 @@ def review_input(db: Session, digest_id: int) -> ReviewInput:
 
 
 def _next_focus(outcome: ReviewOutcome, inp: ReviewInput) -> Json | None:
+    if outcome.status != "ok" or outcome.answer is None:
+        return None
     focus = outcome.answer.next_focus
-    if outcome.status != "ok" or focus is None:
+    if focus is None:
         return None
     finding = inp.findings.get(focus.finding_id)
     if finding is None or finding.key is None:
@@ -133,8 +135,9 @@ def _next_focus(outcome: ReviewOutcome, inp: ReviewInput) -> Json | None:
 def review_json(outcome: ReviewOutcome, inp: ReviewInput, now: datetime) -> Json:
     return {
         "status": outcome.status,
-        "answer": outcome.answer.model_dump(mode="json"),
+        "answer": None if outcome.answer is None else outcome.answer.model_dump(mode="json"),
         "problems": list(outcome.problems),
+        "fixups": list(outcome.fixups),
         "next_focus": _next_focus(outcome, inp),
         "model": outcome.model,
         "created_at": now.isoformat().replace("+00:00", "Z"),

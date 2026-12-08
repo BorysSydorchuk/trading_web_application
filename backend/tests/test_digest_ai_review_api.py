@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import json
+import logging
 from collections.abc import Callable, Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -16,7 +17,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import Engine, text
 from sqlalchemy.orm import Session
 
-from app.api.ai import get_usage_log
+from app.api.ai import get_ai_debug_dir, get_usage_log
 from app.clock import utc_now
 from app.db import make_session_factory
 from app.models import Account, Digest, RuleViolation, Trade
@@ -30,6 +31,7 @@ from app.services.ai.digest_review import (
     journal_ids,
     raw_keys_in,
 )
+from app.services.ai.digest_review_fixups import MAX_TEXT
 from app.services.ai.usage_log import UsageLog
 from app.services.digest_review import raw_keys
 from tests.services.ai_fakes import FakeClient, reply
@@ -65,6 +67,19 @@ def usage_log(app: FastAPI, tmp_path: Path) -> UsageLog:
     log = UsageLog(tmp_path / "ai_usage.jsonl")
     app.dependency_overrides[get_usage_log] = lambda: log
     return log
+
+
+@pytest.fixture(autouse=True)
+def debug_dir(app: FastAPI, tmp_path: Path) -> Path:
+    path = tmp_path / "ai_debug"
+    app.dependency_overrides[get_ai_debug_dir] = lambda: path
+    return path
+
+
+def debug_files(path: Path) -> list[dict[str, Any]]:
+    if not path.exists():
+        return []
+    return [json.loads(f.read_text(encoding="utf-8")) for f in sorted(path.glob("*.json"))]
 
 
 @pytest.fixture
@@ -250,20 +265,49 @@ def test_grounded_review_is_stored_with_the_next_focus_definition(
     assert row.ai_review == stored
 
 
-def test_invented_number_fails_grounding_and_is_not_retried(
+def test_invented_number_is_rejected_after_one_more_call(
+    app: FastAPI, client: TestClient, week: list[Trade], usage_log: UsageLog, debug_dir: Path
+) -> None:
+    """Owner 2026-12-08: an invented number is a hard failure: one more call, then the
+    failed state (never a 502); both attempts are billed lines; raw outputs are saved."""
+    created = digest(client)
+    data = insights(client, created["id"])
+    bad = good_answer(data, headline="Нью-Йорк коштував 7.77R")
+    model = use_model(app, FakeClient([model_reply(bad), model_reply(bad)]))
+
+    response = review(client, created["id"])
+
+    assert response.status_code == 200, response.text
+    stored = response.json()["ai_review"]
+    assert stored["status"] == "failed_grounding"
+    assert "число не з вхідних даних: 7.77" in stored["problems"]
+    assert stored["next_focus"] is None
+    assert len(model.requests) == 2
+    billed = lines(usage_log)
+    assert len(billed) == 2
+    assert all(line["cost_usd"] is not None for line in billed)
+    saved = debug_files(debug_dir)
+    assert len(saved) == 2
+    assert saved[0]["purpose"] == PURPOSE
+    assert "7.77R" in saved[0]["raw_output"]
+    assert any("7.77" in p for p in saved[0]["problems"])
+
+
+def test_a_retry_that_passes_grounding_is_stored_ok(
     app: FastAPI, client: TestClient, week: list[Trade], usage_log: UsageLog
 ) -> None:
     created = digest(client)
     data = insights(client, created["id"])
     bad = good_answer(data, headline="Нью-Йорк коштував 7.77R")
-    model = use_model(app, FakeClient([model_reply(bad)]))
+    model = use_model(app, FakeClient([model_reply(bad), model_reply(good_answer(data))]))
 
     stored = review(client, created["id"]).json()["ai_review"]
 
-    assert stored["status"] == "failed_grounding"
-    assert "число не з вхідних даних: 7.77" in stored["problems"]
-    assert stored["next_focus"] is None
-    assert len(model.requests) == 1
+    assert stored["status"] == "ok", stored["problems"]
+    assert len(model.requests) == 2
+    billed = lines(usage_log)  # both calls answered (ok = the call); grounding is checked after
+    assert [line["ok"] for line in billed] == [True, True]
+    assert all(line["cost_usd"] is not None for line in billed)
 
 
 def test_claim_with_unknown_evidence_fails_grounding(
@@ -273,7 +317,7 @@ def test_claim_with_unknown_evidence_fails_grounding(
     data = insights(client, created["id"])
     answer = good_answer(data)
     answer["cost_me"][0]["evidence_trade_ids"] = [99999]
-    use_model(app, FakeClient([model_reply(answer)]))
+    use_model(app, FakeClient([model_reply(answer), model_reply(answer)]))
 
     stored = review(client, created["id"]).json()["ai_review"]
 
@@ -294,8 +338,92 @@ def test_schema_failure_gets_exactly_one_more_call(
 
     created2 = digest(client)
     model2 = use_model(app, FakeClient([broken, broken]))
-    error(review(client, created2["id"]), 502, "ai_error")
+    response = review(client, created2["id"])
+    assert response.status_code == 200, response.text  # never a 502 for a bad answer
+    stored = response.json()["ai_review"]
+    assert stored["status"] == "failed_schema"
+    assert stored["answer"] is None
     assert len(model2.requests) == 2
+
+
+def test_schema_failure_logs_the_failing_field_names(
+    app: FastAPI,
+    client: TestClient,
+    week: list[Trade],
+    usage_log: UsageLog,
+    debug_dir: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    created = digest(client)
+    data = insights(client, created["id"])
+    broken = good_answer(data)
+    broken["discipline"] = {"violations_count": "many", "r_cost": None, "top_violation": None}
+    model = use_model(app, FakeClient([model_reply(broken), model_reply(broken)]))
+
+    with caplog.at_level(logging.WARNING):
+        stored = review(client, created["id"]).json()["ai_review"]
+
+    assert len(model.requests) == 2
+    assert "discipline.violations_count" in caplog.text
+    assert any("discipline.violations_count" in p for p in stored["problems"])
+    assert stored["problems"] == [
+        "відповідь ШІ не відповідає формату (discipline.violations_count: int_parsing)"
+    ]
+    saved = debug_files(debug_dir)
+    assert len(saved) == 2
+    assert '"many"' in saved[0]["raw_output"]
+    assert [line["error_kind"] for line in lines(usage_log)] == ["invalid_output"] * 2
+
+
+def test_soft_limits_are_fixed_up_and_the_review_is_saved(
+    app: FastAPI, client: TestClient, week: list[Trade], usage_log: UsageLog, debug_dir: Path
+) -> None:
+    """Owner 2026-12-08: extra items cut to the max (highest-ranked kept), overlong text
+    trimmed at a sentence end, a claim without evidence dropped; no retry, recorded."""
+    created = digest(client)
+    data = insights(client, created["id"])
+    answer = good_answer(data)
+    london = answer["worked"][0]
+    ny = answer["cost_me"][0]
+    long_claim = "Лондон тримав тиждень. " * 30  # ~690 chars, sentences
+    answer["worked"] = [
+        {**london, "claim": long_claim},
+        {**london, "evidence_trade_ids": []},  # no evidence: dropped
+        london,
+        london,
+        london,
+    ]
+    answer["cost_me"] = [ny, ny, ny, ny]
+    model = use_model(app, FakeClient([model_reply(answer)]))
+
+    stored = review(client, created["id"]).json()["ai_review"]
+
+    assert stored["status"] == "ok", stored["problems"]
+    assert len(model.requests) == 1
+    worked = stored["answer"]["worked"]
+    assert len(worked) == 3
+    assert all(c["evidence_trade_ids"] for c in worked)
+    assert len(worked[0]["claim"]) <= MAX_TEXT
+    assert worked[0]["claim"].endswith(".")
+    assert len(stored["answer"]["cost_me"]) == 3
+    assert stored["fixups"]
+    assert debug_files(debug_dir) == []  # a fixed-up answer is not a failed attempt
+
+
+def test_nothing_usable_is_a_hard_failure(
+    app: FastAPI, client: TestClient, week: list[Trade], usage_log: UsageLog
+) -> None:
+    created = digest(client)
+    data = insights(client, created["id"])
+    empty = good_answer(
+        data, worked=[], cost_me=[{**good_answer(data)["cost_me"][0], "evidence_trade_ids": []}]
+    )
+    model = use_model(app, FakeClient([model_reply(empty), model_reply(empty)]))
+
+    stored = review(client, created["id"]).json()["ai_review"]
+
+    assert stored["status"] == "failed_schema"
+    assert len(model.requests) == 2
 
 
 def test_no_trades_is_409_without_a_call(
@@ -544,13 +672,15 @@ def test_failed_refresh_keeps_the_stored_next_focus(
     focus = review(client, created["id"]).json()["ai_review"]["next_focus"]
     assert focus is not None
 
-    use_model(app, FakeClient([model_reply(good_answer(data, headline="Тиждень: 7.77R"))]))
+    bad = model_reply(good_answer(data, headline="Тиждень: 7.77R"))
+    use_model(app, FakeClient([bad, bad]))
     stored = review(client, created["id"]).json()["ai_review"]
 
     assert stored["status"] == "failed_grounding"
     assert stored["next_focus"] == focus
 
-    use_model(app, FakeClient([model_reply(good_answer(data, headline="Тиждень: 8.88R"))]))
+    bad2 = model_reply(good_answer(data, headline="Тиждень: 8.88R"))
+    use_model(app, FakeClient([bad2, bad2]))
     again = review(client, created["id"]).json()["ai_review"]
     assert again["status"] == "failed_grounding"
     assert again["next_focus"] == focus  # a second failed refresh keeps it too
@@ -584,7 +714,8 @@ def test_journal_texts_are_capped_and_injected_numbers_fail(
     session.commit()
     created = digest(client)
     data = insights(client, created["id"])
-    model = use_model(app, FakeClient([model_reply(good_answer(data, headline="NY: 99R"))]))
+    bad = model_reply(good_answer(data, headline="NY: 99R"))
+    model = use_model(app, FakeClient([bad, bad]))
 
     stored = review(client, created["id"]).json()["ai_review"]
 
