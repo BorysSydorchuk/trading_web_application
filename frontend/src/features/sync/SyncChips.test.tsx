@@ -80,7 +80,7 @@ describe('SyncChips: terminal watchdog (2026-12-08)', () => {
     const chip = await screen.findByRole('button', { name: new RegExp(uk.sync.terminalRestarted) })
     await user.click(chip)
     const details = await screen.findByRole('dialog')
-    expect(within(details).getByText(uk.sync.terminalRestartReason.unresponsive)).toBeInTheDocument()
+    expect(within(details).getByText(uk.sync.terminalRestartReason.unresponsive ?? 'missing text')).toBeInTheDocument()
   })
 
   it('an old relaunch or a skipped one is not shown on the chip', async () => {
