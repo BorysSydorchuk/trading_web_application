@@ -25,6 +25,16 @@ const DEFAULTS: RequestHandler[] = [
       rolling_window: 20,
     })
   }),
+  // Bias target periods (new bias note): a Friday before the 16:00 close unless a test mocks its own.
+  http.get('/api/bias/targets', () =>
+    HttpResponse.json({
+      now: '2026-11-06T10:00:00Z',
+      pre_london: { previous: '2026-11-05', target: '2026-11-06', next: '2026-11-09' },
+      pre_ny: { previous: '2026-11-05', target: '2026-11-06', next: '2026-11-09' },
+      weekly: { previous: '2026-10-26', target: '2026-11-02', next: '2026-11-09' },
+      monthly: { previous: '2026-10-01', target: '2026-11-01', next: '2026-12-01' },
+    }),
+  ),
   // Sidebar badge «Дайджести»: nothing new unless a test mocks its own count.
   http.get('/api/digests/unviewed', () => HttpResponse.json({ count: 0 })),
   http.get('/api/ai/models', () =>

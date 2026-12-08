@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Final, cast
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, or_, select, tuple_
 from sqlalchemy.orm import Session, selectinload
 
 from app.config_files import ConfigError, get_rules
@@ -32,6 +32,7 @@ from app.domain import firm_rules as fr
 from app.domain import home as dh
 from app.domain import home_charts as hc
 from app.domain import pct_sum as ps
+from app.domain.bias_period import target_period
 from app.domain.period_pnl import local_day, period_extremes, week_start
 from app.domain.sessions import find_window, to_local
 from app.errors import ApiError, config_error
@@ -234,13 +235,18 @@ def _pre_ny_due(rules: RulesConfig, period: _Period) -> bool:
 
 
 def _bias_today(db: Session, rules: RulesConfig, period: _Period) -> schemas.BiasToday:
+    """Header chips: the London note of its target day (after Friday 16:00 / at the weekend
+    the next Monday, owner 2026-12-07); «+ Біас NY» only while NY's target day is today."""
+    london_day = target_period(BiasKind.PRE_LONDON, period.now, period.tz)
+    ny_day = target_period(BiasKind.PRE_NY, period.now, period.tz)
     notes = {
         note.kind: note
         for note in db.scalars(
             select(BiasNote)
             .where(
-                BiasNote.period_date == period.today,
-                BiasNote.kind.in_([BiasKind.PRE_LONDON.value, BiasKind.PRE_NY.value]),
+                tuple_(BiasNote.kind, BiasNote.period_date).in_(
+                    [(BiasKind.PRE_LONDON.value, london_day), (BiasKind.PRE_NY.value, ny_day)]
+                )
             )
             .options(selectinload(BiasNote.entries))
         )
@@ -250,7 +256,9 @@ def _bias_today(db: Session, rules: RulesConfig, period: _Period) -> schemas.Bia
         pre_london=None
         if london is None
         else [schemas.BiasEntryOut(symbol=e.symbol, direction=e.direction) for e in london.entries],
-        pre_ny_missing=_pre_ny_due(rules, period) and BiasKind.PRE_NY.value not in notes,
+        pre_ny_missing=_pre_ny_due(rules, period)
+        and ny_day == period.today
+        and BiasKind.PRE_NY.value not in notes,
     )
 
 

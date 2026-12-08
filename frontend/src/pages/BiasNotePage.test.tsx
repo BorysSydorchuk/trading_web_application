@@ -104,7 +104,7 @@ describe('Bias editor: create', () => {
     const { user } = renderPage('/bias/new?kind=weekly&date=2026-11-06')
 
     const eur = await card('EURUSD')
-    expect(screen.getByText(e.weekNote('02.11.2026'))).toBeInTheDocument()
+    expect(screen.getByText(e.periodWeek('02–06.11'))).toBeInTheDocument()
     await user.click(within(fieldGroup(eur, e.fields.direction)).getByRole('button', { name: d.neutral }))
     await user.click(screen.getByRole('button', { name: e.save }))
 
@@ -549,5 +549,68 @@ describe('Bias editor: review cases', () => {
 
     expect(await screen.findByText(e.nothingToSave)).toBeInTheDocument()
     expect(posted).toEqual([])
+  })
+})
+
+const SATURDAY_TARGETS = {
+  now: '2026-12-05T10:00:00Z',
+  pre_london: { previous: '2026-12-04', target: '2026-12-07', next: '2026-12-08' },
+  pre_ny: { previous: '2026-12-04', target: '2026-12-07', next: '2026-12-08' },
+  weekly: { previous: '2026-11-30', target: '2026-12-07', next: '2026-12-14' },
+  monthly: { previous: '2026-11-01', target: '2026-12-01', next: '2027-01-01' },
+}
+
+describe('Bias editor: target period (owner 2026-12-07)', () => {
+  it('a new weekly note without a date starts on the server target and shows «Тиждень 07–11.12»', async () => {
+    mockApi(http.get('/api/bias/targets', () => HttpResponse.json(SATURDAY_TARGETS)))
+    const { posted } = serveEditor()
+    const { user } = renderPage('/bias/new?kind=weekly')
+
+    const eur = await card('EURUSD')
+    expect(screen.getByLabelText(new RegExp(`^${e.date}`))).toHaveValue('2026-12-07')
+    expect(screen.getByText(e.periodWeek('07–11.12'))).toBeInTheDocument()
+    const choice = screen.getByRole('group', { name: e.periodChoice })
+    expect(within(choice).getByRole('button', { name: `${e.periodCurrent}: ${e.periodWeek('07–11.12')}` })).toHaveAttribute('aria-pressed', 'true')
+
+    await user.click(within(choice).getByRole('button', { name: `${e.periodPrevious}: ${e.periodWeek('30.11–04.12')}` }))
+    expect(screen.getByLabelText(new RegExp(`^${e.date}`))).toHaveValue('2026-11-30')
+    await user.click(within(fieldGroup(eur, e.fields.direction)).getByRole('button', { name: d.neutral }))
+    await user.click(screen.getByRole('button', { name: e.save }))
+
+    await screen.findByTestId('list-page')
+    expect(posted[0]).toMatchObject({ kind: 'weekly', period_date: '2026-11-30' })
+  })
+
+  it('changing the kind of a new note moves the date to the target of that kind', async () => {
+    mockApi(http.get('/api/bias/targets', () => HttpResponse.json(SATURDAY_TARGETS)))
+    serveEditor()
+    const { user } = renderPage('/bias/new?kind=weekly')
+
+    await card('EURUSD')
+    await user.selectOptions(screen.getByRole('combobox', { name: new RegExp(`^${e.kind}`) }), 'pre_london')
+    expect(screen.getByLabelText(new RegExp(`^${e.date}`))).toHaveValue('2026-12-07')
+    expect(screen.getByText(e.periodDay('пн', '07.12'))).toBeInTheDocument()
+    await user.selectOptions(screen.getByRole('combobox', { name: new RegExp(`^${e.kind}`) }), 'monthly')
+    expect(screen.getByLabelText(new RegExp(`^${e.date}`))).toHaveValue('2026-12-01')
+    expect(screen.getByRole('button', { name: `${e.periodNext}: ${e.periodMonth('січень 2027')}` })).toHaveAttribute('aria-pressed', 'false')
+  })
+
+  it('shows a visible error with retry when the target period cannot be loaded', async () => {
+    mockApi(http.get('/api/bias/targets', () => HttpResponse.json({ error: { code: 'internal', message: 'boom' } }, { status: 500 })))
+    serveEditor()
+    renderPage('/bias/new?kind=weekly')
+
+    expect(await screen.findByText(e.targetsError)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: uk.common.retry })).toBeInTheDocument()
+  })
+
+  it('an existing note shows its period but no previous / current / next choice', async () => {
+    const note = fixtureBiasNote({ id: 7, kind: 'weekly', period_date: '2026-11-30' })
+    serveEditor({ note })
+    renderPage('/bias/7')
+
+    await card('EURUSD')
+    expect(screen.getByText(e.periodWeek('30.11–04.12'))).toBeInTheDocument()
+    expect(screen.queryByRole('group', { name: e.periodChoice })).not.toBeInTheDocument()
   })
 })

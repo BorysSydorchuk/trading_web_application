@@ -582,6 +582,48 @@ def test_status_with_notes(app: FastAPI, client: TestClient) -> None:
     assert data["sessions"]["pre_london"]["note_id"] is None
     assert data["weekly"] == {"note_id": weekly["id"]}
     assert data["monthly"] == {"note_id": monthly["id"]}
+    assert data["periods"]["weekly"] == "2026-11-02"  # midweek: this week
+
+
+def test_status_after_friday_close_looks_up_next_periods(app: FastAPI, client: TestClient) -> None:
+    # Friday 27.11.2026 16:30 CET and November's last session is Mon 30.11: month unchanged.
+    next_week = create(client, kind="weekly", period_date="2026-11-30")
+    create(client, kind="weekly", period_date="2026-11-23")  # this week: not looked up
+    monday = create(client, kind="pre_london", period_date="2026-11-30", entries=[])
+    data = status_at(app, client, datetime(2026, 11, 27, 15, 30, tzinfo=UTC))
+    assert data["date"] == "2026-11-27"
+    assert data["periods"] == {
+        "pre_london": "2026-11-30",
+        "pre_ny": "2026-11-30",
+        "weekly": "2026-11-30",
+        "monthly": "2026-11-01",
+    }
+    assert data["weekly"] == {"note_id": next_week["id"]}
+    assert data["sessions"]["pre_london"]["note_id"] == monday["id"]
+    assert data["sessions"]["pre_ny"]["missing"] is True
+
+
+def test_status_after_the_month_close_looks_up_next_month(app: FastAPI, client: TestClient) -> None:
+    february = create(client, kind="monthly", period_date="2027-02-01")
+    create(client, kind="monthly", period_date="2027-01-01")
+    data = status_at(app, client, datetime(2027, 1, 29, 15, 30, tzinfo=UTC))  # Fri 16:30 CET
+    assert data["monthly"] == {"note_id": february["id"]}
+
+
+def test_targets(app: FastAPI, client: TestClient) -> None:
+    set_now(app, datetime(2026, 12, 5, 10, 0, tzinfo=UTC))  # Saturday
+    data = ok(client.get("/api/bias/targets"))
+    assert data == {
+        "now": "2026-12-05T10:00:00Z",
+        "pre_london": {"previous": "2026-12-04", "target": "2026-12-07", "next": "2026-12-08"},
+        "pre_ny": {"previous": "2026-12-04", "target": "2026-12-07", "next": "2026-12-08"},
+        "weekly": {"previous": "2026-11-30", "target": "2026-12-07", "next": "2026-12-14"},
+        "monthly": {"previous": "2026-11-01", "target": "2026-12-01", "next": "2027-01-01"},
+    }
+    set_now(app, datetime(2026, 12, 4, 14, 59, tzinfo=UTC))  # Friday 15:59 CET
+    before_close = ok(client.get("/api/bias/targets"))
+    assert before_close["weekly"]["target"] == "2026-11-30"
+    assert before_close["pre_ny"]["target"] == "2026-12-04"
 
 
 def test_concurrent_insert_is_409(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:

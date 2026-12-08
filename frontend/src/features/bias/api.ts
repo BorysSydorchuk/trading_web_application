@@ -5,7 +5,7 @@ import { aiKeys } from '@/features/ai/api'
 import { tradeKeys } from '@/features/trades/api'
 import { audioKeys } from '@/features/voice/api'
 import type { AudioNote } from '@/features/voice/types'
-import type { BiasConfig, BiasEntry, BiasExtractResult, BiasKind, BiasNote, BiasNoteInput, BiasStatus } from './types'
+import type { BiasConfig, BiasEntry, BiasExtractResult, BiasKind, BiasNote, BiasNoteInput, BiasStatus, BiasTargets } from './types'
 
 /** Same budget as the trade extraction (server keeps it within 30 s). */
 const EXTRACT_TIMEOUT_MS = 45_000
@@ -21,6 +21,7 @@ export const biasKeys = {
   detail: (id: number) => ['bias', 'notes', 'detail', id] as const,
   byPeriod: (kind: string, date: string) => ['bias', 'notes', 'by-period', kind, date] as const,
   status: ['bias', 'status'] as const,
+  targets: ['bias', 'targets'] as const,
 }
 
 export function useBiasConfig() {
@@ -36,6 +37,16 @@ export function useBiasStatus() {
     queryKey: biasKeys.status,
     queryFn: ({ signal }) => apiGet<BiasStatus>('/bias/status', { signal }),
     refetchInterval: 60_000,
+    staleTime: 30_000,
+  })
+}
+
+/** Target period per kind for a new note (Friday 16:00 Brussels close; computed by the server). */
+export function useBiasTargets(enabled: boolean) {
+  return useQuery({
+    queryKey: biasKeys.targets,
+    queryFn: ({ signal }) => apiGet<BiasTargets>('/bias/targets', { signal }),
+    enabled,
     staleTime: 30_000,
   })
 }

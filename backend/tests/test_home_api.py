@@ -12,7 +12,7 @@ import json
 import re
 import shutil
 from collections.abc import Iterator
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -173,6 +173,26 @@ def test_pre_ny_is_not_missing_at_the_weekend(client: TestClient, clock: list[da
     clock[0] = datetime(2026, 11, 15, 12, 0, tzinfo=UTC)  # Sunday
 
     assert home(client)["bias_today"]["pre_ny_missing"] is False
+
+
+def test_header_bias_after_the_friday_close_is_for_monday(
+    client: TestClient, session: Session, clock: list[datetime]
+) -> None:
+    """Owner 2026-12-07: Fri 04.12 16:30 CET and Sun 06.12 show Monday 07.12's London bias;
+    no «+ Біас NY» for Friday after the close."""
+    add_note(session, BiasKind.PRE_LONDON, date(2026, 12, 4), {"XAUUSD": "bullish"})
+    add_note(session, BiasKind.PRE_LONDON, date(2026, 12, 7), {"EURUSD": "bearish"})
+    monday = {"pre_london": [{"symbol": "EURUSD", "direction": "bearish"}], "pre_ny_missing": False}
+
+    clock[0] = datetime(2026, 12, 4, 15, 30, tzinfo=UTC)  # Friday 16:30
+    assert home(client)["bias_today"] == monday
+    clock[0] = datetime(2026, 12, 6, 12, 0, tzinfo=UTC)  # Sunday
+    assert home(client)["bias_today"] == monday
+    clock[0] = datetime(2026, 12, 4, 14, 30, tzinfo=UTC)  # Friday 15:30: still Friday
+    assert home(client)["bias_today"] == {
+        "pre_london": [{"symbol": "XAUUSD", "direction": "bullish"}],
+        "pre_ny_missing": True,
+    }
 
 
 # --- limits ----------------------------------------------------------------------------------

@@ -16,6 +16,7 @@ from app.clock import utc_now
 from app.config_files import BiasConfig, ConfigError, get_bias_config
 from app.db import get_db
 from app.domain.bias_alignment import AlignmentSettings
+from app.domain.bias_period import period_choice
 from app.domain.sessions import DEFAULT_TZ, to_local
 from app.errors import ApiError, config_error
 from app.models.enums import BiasKind
@@ -24,8 +25,10 @@ from app.schemas.bias import (
     BiasNoteInput,
     BiasNoteList,
     BiasNoteOut,
+    BiasPeriodChoiceOut,
     BiasResultInput,
     BiasStatus,
+    BiasTargets,
 )
 from app.services import bias_notes as service
 from app.services.bias_alignment import alignment_settings
@@ -148,3 +151,15 @@ def set_entry_result(
 @router.get("/status", response_model=BiasStatus, response_model_by_alias=True)
 def get_status(db: Session = Depends(get_db), now: datetime = Depends(utc_now)) -> BiasStatus:
     return bias_status(db, bias_config(), now)
+
+
+@router.get("/targets", response_model=BiasTargets)
+def get_targets(now: datetime = Depends(utc_now)) -> BiasTargets:
+    """Period a new note of each kind is for, with the one before and after (owner 2026-12-07)."""
+    choices = {
+        kind.value: BiasPeriodChoiceOut.model_validate(
+            period_choice(kind, now), from_attributes=True
+        )
+        for kind in BiasKind
+    }
+    return BiasTargets.model_validate({"now": now, **choices})
