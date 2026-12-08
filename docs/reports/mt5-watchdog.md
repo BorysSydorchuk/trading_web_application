@@ -1,7 +1,8 @@
 # MT5 terminal watchdog and per-trade SL lookup failures (2026-12-08, tier L)
 
-Branch `mt5/terminal-watchdog` (from `main` b66c878). Commits: fa6e48c, 4a4d3cf, b539a2d,
-a0d5c0a, plus the docs commit. No migration. No frontend change. MT5 stays read-only: the
+Branch `mt5/terminal-watchdog` (from `main` b66c878). Backend commits: fa6e48c, 4a4d3cf,
+b539a2d, a0d5c0a, d23c8df (docs); review round 1: c9d761a, 4adcb01, plus its docs commit.
+Frontend (by the orchestrator): 2ad8364, 8d49692, b3ffb2e. No migration. MT5 stays read-only: the
 allow-list in `app/mt5/real.py` is unchanged, and no real MT5, AI or process call was made.
 
 ## Why
@@ -64,6 +65,39 @@ account's attempt.
 - `GET /api/sync/status` has two new fields: `terminal_restarted_at` and
   `terminal_restart_reason`. The contract is in `docs/api.md`.
 
+## Review round 1 (2026-12-08)
+
+- CRITICAL fixed: `RealMt5Source` now records the terminal with every tracked thread
+  (shutdown included). `hung_call()` names the hanging call, or the call that last refused a
+  connect. A timeout while another or an unknown terminal's call hangs never stops this
+  account's terminal. Tested with `RealMt5Source` + `FakeMt5` and a hanging shutdown on A:
+  B is not relaunched.
+- A failed `deals_for_position` of a queued position is a per-trade failure: it is logged,
+  stays queued and appears in the warning.
+- Money/risk: a failed order lookup keeps a stored order (or user) SL. A moved position SL
+  never changes the initial SL, risk or rules. A mutation check confirmed the test fails
+  without the writer change.
+- The read transaction is rolled back before stopping a terminal.
+- Fail closed:
+  - a bad relaunch timestamp is dropped alone;
+  - an unreadable state blocks relaunches for the cycle and is never rewritten;
+  - a corrupt state is moved to `*.bad` and blocks relaunches for an hour;
+  - `sl_lookup_pending.json` is quarantined the same way before a rewrite.
+- Only relaunches that stopped a process count towards 3/hour. `dead` resets and failed stops
+  are logged, not counted.
+- `last_relaunch` and `last_event` are kept separately. The API shows the last real relaunch
+  for 30 min, then the latest event (rule in `docs/api.md`).
+- `sync.py` is down to 790 lines. The SL wiring and `warning_of` moved to `sl_pending.py`.
+  `_check` is split into `_blocked` / `_skip`.
+- Low items:
+  - the abandoned-thread warning names the terminal; MetaTrader5 is not reentrant (comment);
+  - a queued position without deals is dropped after 3 reads;
+  - bools are excluded from counts;
+  - a comment says only the sync thread writes these files;
+  - the API logs read problems at DEBUG.
+- RED: 26 failed, 36 passed (3 test files, after adding only the two new names).
+- GREEN: 62 passed. Related suites: 647 passed. ruff and mypy are clean.
+
 ## Tests (TDD)
 
 RED before the implementation:
@@ -85,8 +119,6 @@ GREEN:
 
 ## Known issues and risks
 
-- `app/services/sync.py` is now 815 lines (soft ceiling 800). The new logic is already split
-  out to `sl_pending.py`.
 - `empty_history` also fires when the trade server is unreachable (internet or broker down).
   That costs up to 3 relaunches per hour, which is harmless but useless.
 - A terminal that really needs more than 4 minutes to load could be relaunched while it is
@@ -97,13 +129,18 @@ GREEN:
   account until the worker restarts, as before. The watchdog only logs `skipped_not_ours`.
 - An abandoned hung thread may still be inside the MetaTrader5 module when the next connect
   enters it. This is only after 10 s and after its terminal was stopped.
-- `sl_lookup_pending` has no permanent cap: the warning stays until the order answers or the
-  owner enters the SL.
-- Frontend: `uk.ts` `sync.errors.sl_lookup_pending` and the status-bar text for the restart
-  fields still need to be added.
+- `sl_lookup_pending` has no cap while the order keeps answering with an error: the warning
+  stays until the order answers or the owner enters the SL. Only positions whose deals come
+  back empty are dropped, after 3 reads.
+- After a corrupt watchdog state, relaunches stay blocked for one hour (fail closed). The old
+  file stays in `terminal_watchdog.json.bad` for inspection.
+- Frontend is done (orchestrator):
+  - the status bar shows «Термінал перезапущено» for 30 min;
+  - the reason is in the details;
+  - the `sl_lookup_pending` warning text is there.
 
 ## Owner check (after merge, push and restart)
 
 1. Будь-яка сторінка → рядок статусу синхронізації: жоден рахунок не червоний через «Invalid params» (жовтий = попередження, синхронізація пройшла).
-2. Якщо в `logs/worker.log` є рядок `SL lookup failed for position …`: «Потрібен опис» → група «Потрібен початковий SL» містить цю угоду, або SL з'явився після наступної синхронізації.
+2. Якщо в `logs/worker.log` є рядок `SL lookup (order ticket …) failed for position …`: «Потрібен опис» → група «Потрібен початковий SL» містить цю угоду, або SL з'явився після наступної синхронізації.
 3. Якщо термінал завис: у `logs/worker.log` є `MT5 terminal … relaunched (…)`; термінал, який ви відкрили самі, не закривається (у лозі `terminal not started by the app; not restarted`).

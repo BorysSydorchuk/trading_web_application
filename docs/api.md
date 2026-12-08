@@ -145,16 +145,21 @@ The investor password is never sent through the API. It lives in `.env` under `M
 } ] }
 ```
 `state`: `ok` (last attempt succeeded), `warning` (last attempt succeeded but something needs attention, e.g. `error_code=positions_skipped` with the details in `error_message`), `error` (last attempt failed), `running`, `never` (no sync yet), `stale` (latest attempt older than 3 × the expected interval, whatever its outcome: the worker is probably not running or hung; the latest error stays in error_code/error_message).
-`error_code` (worker side): `positions_skipped` (warning only), `sl_lookup_pending` (warning only, 2026-12-08: the opening order / initial SL of one or more trades could not be read; those trades are stored without the order SL and retried every sync; `error_message` e.g. `SL lookup failed for 1 trade(s), retried next sync: position 2000201: history_orders_get(ticket=2000201) failed: Terminal: Invalid params (MT5 -2)`; with skipped positions in the same sync the code is `positions_skipped` and both messages are joined with `; `), `password_missing`, `terminal_not_found`, `terminal_in_program_files` (saved terminal_path is under Program Files; the worker refuses to start it, MT5_SETUP.md step 1), `terminal_start_failed`, `login_failed`, `timeout`, `mt5_error`, `internal_error`. `error_message`: short English text; the UI shows Ukrainian text via `uk.ts` `sync.errors.<code>`.
-Terminal watchdog (2026-12-08), per item, from `DATA_DIR/terminal_watchdog.json` (the worker's latest watchdog event for the account; both null = never):
-- `terminal_restarted_at`: UTC ISO 8601 with `Z`, time of that event (the sync attempt that triggered it), or null.
+`error_code` (worker side): `positions_skipped` (warning only), `sl_lookup_pending` (warning only, 2026-12-08: the opening order / initial SL of one or more trades, or the deals of a queued trade, could not be read; those trades are stored without the order SL (a stored order or user SL is kept) and retried every sync; `error_message` e.g. `SL lookup failed for 1 trade(s), retried next sync: position 2000201: history_orders_get(ticket=2000201) failed: Terminal: Invalid params (MT5 -2)`; with skipped positions in the same sync the code is `positions_skipped` and both messages are joined with `; `), `password_missing`, `terminal_not_found`, `terminal_in_program_files` (saved terminal_path is under Program Files; the worker refuses to start it, MT5_SETUP.md step 1), `terminal_start_failed`, `login_failed`, `timeout`, `mt5_error`, `internal_error`. `error_message`: short English text; the UI shows Ukrainian text via `uk.ts` `sync.errors.<code>`.
+Terminal watchdog (2026-12-08, rule changed in review round 1), per item, from `DATA_DIR/terminal_watchdog.json`. The worker keeps per account the latest real relaunch (`dead`, `unresponsive`, `empty_history`) and the latest event of any kind (also `skipped_not_ours`, `limit_reached`). The two fields show ONE of them:
+- the latest real relaunch when it is at most 30 min old at request time (`now - at <= 30 min`);
+- otherwise the latest event of any kind (which may be that same relaunch, or a later skip / limit event);
+- both null when the account never had a watchdog event, or the file cannot be read right now (being replaced / broken: read as empty, DEBUG log; the worker repairs it).
+
+So a `skipped_not_ours` / `limit_reached` event never hides a real relaunch during its first 30 min.
+- `terminal_restarted_at`: UTC ISO 8601 with `Z`, time of the shown event (the sync attempt that triggered it), or null.
 - `terminal_restart_reason`: null or one of
-  - `dead`: no terminal process at the account's path after a failed attempt; the connection was reset and the next sync starts the terminal hidden.
+  - `dead`: no terminal process at the account's path after a failed attempt; nothing was stopped, the connection was reset and the next sync starts the terminal hidden.
   - `unresponsive`: the attempt timed out (hung call or IPC timeout -10005); the app's terminal was stopped and the next sync starts it hidden.
   - `empty_history`: the terminal stayed `terminal_loading` / `terminal_not_ready` for more than 3 attempts in a row while the DB has trades for the account; stopped and restarted as above.
   - `skipped_not_ours`: a restart was due but the running terminal was not started by the app (the owner opened it); nothing was stopped.
-  - `limit_reached`: a restart was due but 3 restarts already happened in the last hour; nothing was stopped.
-  `dead`, `unresponsive`, `empty_history` mean «Термінал перезапущено»; the other two mean a restart was needed but not done. The event stays until the next one; the UI decides how long to show it (e.g. compare with `last_success_utc`).
+  - `limit_reached`: a restart was due but was not done: 3 relaunches that stopped a process already happened in the last hour, or the watchdog state was unreadable (that cycle) / corrupt (one hour after it was quarantined to `terminal_watchdog.json.bad`).
+  `dead`, `unresponsive`, `empty_history` mean «Термінал перезапущено»; the other two mean a restart was needed but not done.
 
 ### Trades
 
