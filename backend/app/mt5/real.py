@@ -10,6 +10,10 @@
   calls fail fast, and nothing (not even ``connect``/``shutdown``) enters the module again
   while the timed-out thread is still inside it.
 - Reads are retried once on transient IPC errors (safe: they don't change anything).
+- A read about one ticket / position names it in the call label, so its error and log line
+  say which one failed, e.g. ``history_orders_get(ticket=123) failed: ... (MT5 -2)``.
+- ``reset_connection`` (terminal watchdog, after it stopped a hung terminal) drops the
+  connection state, waiting a bounded time for a timed-out call to return.
 - The password is passed to ``initialize`` only, never logged, and masked in every message.
 """
 
@@ -64,6 +68,8 @@ SHUTDOWN_TIMEOUT_S = 5.0
 RETRY_DELAY_S = 0.5
 # Extra wall-clock time on top of initialize's own timeout (terminal start-up).
 CONNECT_GRACE_S = 15.0
+# reset_connection: how long a timed-out call may take to return once its terminal stopped.
+RESET_JOIN_S = 10.0
 
 ALLOWED_FUNCTIONS = frozenset(
     {
@@ -271,6 +277,7 @@ class RealMt5Source:
         self._broken: Mt5Error | None = None
         # Thread of the last module call; after a timeout it may still be inside the module.
         self._thread: threading.Thread | None = None
+        self._thread_what = ""  # label of that call, for the hung-call message
 
     # -- plumbing ---------------------------------------------------------------
 
@@ -284,7 +291,7 @@ class RealMt5Source:
         if self._thread is not None and self._thread.is_alive():
             raise Mt5Error(
                 Mt5ErrorCode.TIMEOUT,
-                "previous MT5 call still running; restart the terminal/worker",
+                f"previous MT5 call {self._thread_what} still running; restart the terminal/worker",
             )
 
     def _run[T](self, what: str, fn: Callable[[], T], timeout_s: float) -> T:
@@ -304,6 +311,7 @@ class RealMt5Source:
 
         thread = threading.Thread(target=target, name=f"mt5-{what}", daemon=True)
         self._thread = thread
+        self._thread_what = what
         thread.start()
         if not done.wait(timeout_s):
             raise Mt5Error(
@@ -431,6 +439,28 @@ class RealMt5Source:
         logger.info("MT5 connected: login=%s server=%s", info.login, info.server)
         return info
 
+    def reset_connection(self, join_timeout_s: float = RESET_JOIN_S) -> None:
+        """Forget the connection after the watchdog stopped the terminal; never raises.
+
+        A timed-out call usually returns once its terminal is gone: wait up to
+        ``join_timeout_s`` for it, then shut the IPC link down. A call that still does not
+        return is abandoned (logged), so the hung-call guard no longer blocks ``connect``.
+        """
+        thread = self._thread
+        if thread is not None and thread.is_alive():
+            thread.join(join_timeout_s)
+        if thread is not None and thread.is_alive():
+            logger.warning(
+                "MT5 call %s still running after the terminal stopped; abandoning it",
+                self._thread_what,
+            )
+        else:
+            self.shutdown()
+        self._thread = None
+        self._thread_what = ""
+        self._broken = None
+        self._connected = False
+
     def shutdown(self) -> None:
         if self._module is None:
             return
@@ -502,7 +532,9 @@ class RealMt5Source:
     def deals_for_position(self, position_id: int) -> list[RawDeal]:
         mt5 = self._mt5()
         objs = self._read(
-            "history_deals_get", lambda: mt5.history_deals_get(position=position_id), empty_ok=True
+            f"history_deals_get(position={position_id})",
+            lambda: mt5.history_deals_get(position=position_id),
+            empty_ok=True,
         )
         deals = [deal_from_mt5(o) for o in objs or ()]
         deals.sort(key=lambda d: (d.time, d.ticket))
@@ -548,7 +580,9 @@ class RealMt5Source:
     def opening_order(self, order_ticket: int) -> RawOrder | None:
         mt5 = self._mt5()
         objs = self._read(
-            "history_orders_get", lambda: mt5.history_orders_get(ticket=order_ticket), empty_ok=True
+            f"history_orders_get(ticket={order_ticket})",
+            lambda: mt5.history_orders_get(ticket=order_ticket),
+            empty_ok=True,
         )
         return order_from_mt5(objs[0]) if objs else None
 
