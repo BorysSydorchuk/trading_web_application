@@ -487,7 +487,6 @@ def _utc_now() -> datetime:
 class _Attempts:
     """The hard-failure loop of one review: keeps the raw text of each reply."""
 
-    payload: Mapping[str, Any]
     raw_keys: list[str]
     debug_dir: Path | None
     now: Callable[[], datetime]
@@ -528,7 +527,7 @@ def review_digest(
     """Up to ATTEMPTS calls: one more only on a hard failure (shape / nothing usable /
     grounding). Each attempt is one billed usage line. Raises ExtractionFailed for call
     errors (auth, timeout, ...) and PromptError; a bad answer never raises."""
-    run = _Attempts(payload, list(raw_keys), debug_dir, now)
+    run = _Attempts(list(raw_keys), debug_dir, now)
     spec = CallSpec(
         system=load_prompt(PROMPT_FILE).strip() + "\n",
         schema=REVIEW_SCHEMA,
@@ -547,7 +546,9 @@ def review_digest(
         except ExtractionFailed as exc:
             if exc.kind != "invalid_output":
                 raise
-            problems = [f"відповідь ШІ не відповідає формату: {exc.message}"]
+            # the log already has the full message; the UI gets only the failing fields
+            detail = exc.message.rsplit("schema: ", 1)[-1]
+            problems = [f"відповідь ШІ не відповідає формату ({detail})"]
             run.failed(attempt, "schema", problems)
             return ReviewOutcome("failed_schema", None, problems, [], None)
         parsed: ParsedAnswer = call.output

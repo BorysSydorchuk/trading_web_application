@@ -95,3 +95,10 @@ def test_long_texts_in_blocks_and_extra_warnings_are_fixed() -> None:
     assert len(fixed["next_focus"]["rule"]) <= MAX_TEXT
     assert fixed["data_warnings"] == ["a", "b", "c", "d", "e"]
     assert len(fixups) == 2
+
+
+def test_a_next_focus_with_an_empty_metric_becomes_null() -> None:
+    raw = answer(next_focus={"finding_id": "f1", "rule": "Правило", "metric": " "})
+    fixed, fixups = fix_up(raw, PAYLOAD)
+    assert fixed["next_focus"] is None
+    assert fixups == ["next_focus: dropped (empty rule or metric)"]

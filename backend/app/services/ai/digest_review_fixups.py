@@ -141,6 +141,12 @@ def fix_up(raw: Mapping[str, Any], payload: Mapping[str, Any]) -> tuple[Json, li
     _fix_block(answer, "discipline", ("top_violation",), fixups)
     _fix_block(answer, "last_focus_review", ("focus", "measured_result"), fixups)
     _fix_block(answer, "next_focus", ("rule", "metric"), fixups)
+    focus = answer.get("next_focus")
+    if isinstance(focus, dict) and any(
+        isinstance(focus.get(f), str) and not focus[f].strip() for f in ("rule", "metric")
+    ):
+        fixups.append("next_focus: dropped (empty rule or metric)")
+        answer["next_focus"] = None
     warnings = answer.get("data_warnings")
     if isinstance(warnings, list) and len(warnings) > MAX_WARNINGS:
         fixups.append(f"data_warnings: cut {len(warnings)} → {MAX_WARNINGS} items")

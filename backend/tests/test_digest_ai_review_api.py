@@ -366,6 +366,9 @@ def test_schema_failure_logs_the_failing_field_names(
     assert len(model.requests) == 2
     assert "discipline.violations_count" in caplog.text
     assert any("discipline.violations_count" in p for p in stored["problems"])
+    assert stored["problems"] == [
+        "відповідь ШІ не відповідає формату (discipline.violations_count: int_parsing)"
+    ]
     saved = debug_files(debug_dir)
     assert len(saved) == 2
     assert '"many"' in saved[0]["raw_output"]
