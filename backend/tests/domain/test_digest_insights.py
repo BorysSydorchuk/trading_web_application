@@ -545,6 +545,32 @@ def test_unknown_option_is_never_a_finding_and_is_reported() -> None:
     result = build_insights(inp(week))
     assert all("інше значення" not in f.title for f in result.all_findings)
     assert all("opt_" not in f.title for f in result.all_findings)
-    assert "Емоція до входу: 5 угод зі значенням, якого немає в списку (не в знахідках)." in (
+    assert "Емоція до входу: угод зі значенням, якого немає в списку: 5 (не в знахідках)." in (
         result.data_warnings
+    )
+
+
+def test_complements_of_equal_size_keep_only_the_higher_ranked() -> None:
+    week = [
+        *(trade("1.5", i, session="london", symbol=f"A{i}") for i in range(5)),
+        *(trade("-1.0", i, session="ny", symbol=f"B{i}") for i in range(5)),
+    ]
+    result = build_insights(inp(week))
+    sessions = [f for f in result.all_findings if f.dimension == "session"]
+    assert len(sessions) == 1
+
+
+def test_complement_rule_stays_within_one_dimension() -> None:
+    """Revenge trades are exactly the non-London trades: the emotion finding stays."""
+    week = [
+        *(trade("1.5", i, session="london", emotion_before="calm") for i in range(3)),
+        *(trade("1.5", i, session="london", emotion_before="fear") for i in range(3)),
+        *(trade("-1.0", i, session="ny", emotion_before="revenge") for i in range(3)),
+        *(trade("-1.0", i, session="premarket", emotion_before="revenge") for i in range(2)),
+    ]
+    result = build_insights(inp(week))
+    assert find(result, "Сесія", "Лондон") is not None
+    assert (
+        find(result, "Емоція до входу", "Реванш") is not None
+        or find(result, "Емоція до входу", "Помста") is not None
     )

@@ -433,7 +433,7 @@ def _unknown_warnings(inp: InsightInput) -> list[str]:
         )
         if n:
             out.append(
-                f"{dim.label}: {n} угод зі значенням, якого немає в списку (не в знахідках)."
+                f"{dim.label}: угод зі значенням, якого немає в списку: {n} (не в знахідках)."
             )
     return out
 
@@ -696,20 +696,25 @@ def _dedupe(findings: Iterable[Finding]) -> list[Finding]:
     return kept
 
 
-def _drop_complements(findings: Sequence[Finding]) -> list[Finding]:
-    """A group whose «решта» is exactly another candidate group (London vs NY when only those
-    two sessions traded) says the same thing twice: keep the one with more trades."""
-    by_members: dict[frozenset[int], list[Finding]] = {}
-    for f in findings:
-        by_members.setdefault(frozenset(f.evidence_trade_ids), []).append(f)
+def _drop_complements(ordered: Sequence[Finding]) -> list[Finding]:
+    """A group whose «решта» is exactly another group of the same dimension (London vs NY when
+    only those two sessions traded) says the same thing twice: keep the one with more trades,
+    on a tie the higher-ranked one (``ordered`` is sorted by rank)."""
+    rank = {id(f): i for i, f in enumerate(ordered)}
+    by_members: dict[tuple[str, frozenset[int]], list[Finding]] = {}
+    for f in ordered:
+        by_members.setdefault((f.dimension, frozenset(f.evidence_trade_ids)), []).append(f)
 
     def outweighed(f: Finding) -> bool:
-        others = by_members.get(frozenset(f.rest_trade_ids), []) if f.rest_trade_ids else []
+        if not f.rest_trade_ids:
+            return False
+        others = by_members.get((f.dimension, frozenset(f.rest_trade_ids)), [])
         return any(
-            o.pooled == f.pooled and (o.trades, o.score) > (f.trades, f.score) for o in others
+            o.pooled == f.pooled and (-o.trades, rank[id(o)]) < (-f.trades, rank[id(f)])
+            for o in others
         )
 
-    return [f for f in findings if not outweighed(f)]
+    return [f for f in ordered if not outweighed(f)]
 
 
 def _ranked(found: Iterable[Finding]) -> tuple[Finding, ...]:
