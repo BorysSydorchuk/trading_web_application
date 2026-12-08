@@ -1,16 +1,21 @@
 """Terminal watchdog state in ``DATA_DIR/terminal_watchdog.json`` (2026-12-08).
 
-The worker's watchdog (`app.worker.terminal_watchdog`) writes, per account, the relaunch
-times of the last hour (rolling rate limit, survives a worker restart) and its latest event;
-``GET /api/sync/status`` reads the latest event so the status bar can say «Термінал
-перезапущено». Times are aware UTC, stored as ISO 8601 with ``Z``::
+The worker's watchdog (`app.worker.terminal_watchdog`) keeps per account:
 
-    {"accounts": {"5": {"relaunches": ["2026-12-07T10:00:00Z"],
-                        "last": {"at": "2026-12-07T10:00:00Z", "reason": "unresponsive",
-                                 "terminal_path": "D:\\\\MT5 Terminals\\\\…\\\\terminal64.exe",
-                                 "detail": "unresponsive: timeout"}}}}
+- ``relaunches``: times of relaunches that stopped a process (the 3-per-rolling-hour
+  budget; survives a worker restart);
+- ``last_relaunch``: the latest action (``dead`` reset, ``unresponsive`` / ``empty_history``
+  relaunch);
+- ``last_event``: the latest event of any kind (also ``skipped_not_ours`` / ``limit_reached``).
 
-A missing or broken file reads as empty (logged); writes are atomic and raise OSError.
+``quarantined_at`` (top level): when a corrupt file was moved to ``*.bad``; for an hour after
+it no account is relaunched (the budget is unknown: fail closed). Times are aware UTC, ISO
+8601 with ``Z``.
+
+Only the worker's sync thread writes this file (under the MT5 lock); the API only reads it.
+`read_state` raises `StateUnreadableError` (I/O, e.g. a replace in progress: retry next cycle,
+never rewrite) or `StateCorruptError` (bad JSON or shape: the caller quarantines). A bad single
+timestamp or event is dropped alone (logged).
 """
 
 from __future__ import annotations
@@ -18,9 +23,9 @@ from __future__ import annotations
 import enum
 import json
 import logging
-import threading
-from dataclasses import dataclass
-from datetime import UTC, datetime
+import os
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -29,15 +34,16 @@ from app.services.open_positions_snapshot import write_json_atomic
 logger = logging.getLogger(__name__)
 
 RESTARTS_FILE = "terminal_watchdog.json"
-_lock = threading.Lock()
+# The status bar shows the latest real relaunch this long, then the latest event.
+SHOW_RELAUNCH_FOR = timedelta(minutes=30)
 
 
 class RestartReason(enum.StrEnum):
-    DEAD = "dead"  # no terminal process at the path after a failed attempt
+    DEAD = "dead"  # no terminal process at the path after a failed attempt (reset only)
     UNRESPONSIVE = "unresponsive"  # timeout: hung call or IPC timeout (-10005)
     EMPTY_HISTORY = "empty_history"  # terminal_loading / not_ready > 3 cycles, DB has trades
     SKIPPED_NOT_OURS = "skipped_not_ours"  # the running terminal was not started by the app
-    LIMIT_REACHED = "limit_reached"  # 3 relaunches in the last hour already
+    LIMIT_REACHED = "limit_reached"  # budget used up (or unknown: corrupt / unreadable state)
 
 
 @dataclass(frozen=True)
@@ -50,12 +56,31 @@ class RestartEvent:
 
 @dataclass(frozen=True)
 class AccountRestarts:
-    relaunches: tuple[datetime, ...] = ()  # aware UTC, oldest first
-    last: RestartEvent | None = None
+    relaunches: tuple[datetime, ...] = ()  # aware UTC, oldest first; stopped a process
+    last_relaunch: RestartEvent | None = None
+    last_event: RestartEvent | None = None
+
+
+@dataclass(frozen=True)
+class WatchdogState:
+    accounts: dict[int, AccountRestarts] = field(default_factory=dict)
+    quarantined_at: datetime | None = None
+
+
+class StateUnreadableError(Exception):
+    """The file exists but could not be read now (I/O)."""
+
+
+class StateCorruptError(Exception):
+    """The file is not valid JSON of the expected shape."""
 
 
 def restarts_path(data_dir: Path) -> Path:
     return data_dir / RESTARTS_FILE
+
+
+def _read_text(path: Path) -> str:
+    return path.read_text(encoding="utf-8")
 
 
 def _iso(at: datetime) -> str:
@@ -63,77 +88,147 @@ def _iso(at: datetime) -> str:
 
 
 def _time(raw: object) -> datetime:
-    at = datetime.fromisoformat(str(raw))
+    if not isinstance(raw, str):
+        raise ValueError(f"not a time: {raw!r}")
+    at = datetime.fromisoformat(raw)
     if at.tzinfo is None:
         raise ValueError(f"time without a zone: {raw!r}")
     return at.astimezone(UTC)
 
 
 def _event(raw: object) -> RestartEvent | None:
-    if not isinstance(raw, dict):
+    if raw is None:
         return None
+    if not isinstance(raw, dict):
+        raise ValueError("event is not an object")
     return RestartEvent(
-        at=_time(raw["at"]),
-        reason=RestartReason(raw["reason"]),
+        at=_time(raw.get("at")),
+        reason=RestartReason(str(raw.get("reason"))),
         terminal_path=str(raw.get("terminal_path", "")),
         detail=str(raw.get("detail", "")),
     )
 
 
-def _account(raw: object) -> AccountRestarts:
+def _times(key: str, raw: object) -> tuple[datetime, ...]:
+    if not isinstance(raw, list):
+        raise StateCorruptError(f"account {key}: relaunches is not a list")
+    found: list[datetime] = []
+    for item in raw:
+        try:
+            found.append(_time(item))
+        except ValueError as exc:
+            logger.warning("Terminal watchdog state of account %s: dropped %s", key, exc)
+    return tuple(sorted(found))
+
+
+def _optional_event(key: str, name: str, raw: object) -> RestartEvent | None:
+    try:
+        return _event(raw)
+    except (TypeError, ValueError) as exc:
+        logger.warning("Terminal watchdog state of account %s: %s dropped: %s", key, name, exc)
+        return None
+
+
+def _account(key: str, raw: object) -> AccountRestarts:
     if not isinstance(raw, dict):
-        raise ValueError("account entry is not an object")
-    times = raw.get("relaunches", [])
-    relaunches = tuple(sorted(_time(t) for t in (times if isinstance(times, list) else [])))
-    return AccountRestarts(relaunches, _event(raw.get("last")))
+        raise StateCorruptError(f"account {key}: entry is not an object")
+    return AccountRestarts(
+        _times(key, raw.get("relaunches", [])),
+        _optional_event(key, "last_relaunch", raw.get("last_relaunch")),
+        _optional_event(key, "last_event", raw.get("last_event")),
+    )
 
 
-def _read_raw(data_dir: Path) -> dict[str, Any]:
+def read_state(data_dir: Path) -> WatchdogState:
+    """The whole state; a missing file is empty. Raises StateUnreadableError / StateCorruptError."""
     path = restarts_path(data_dir)
     try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
+        text = _read_text(path)
     except FileNotFoundError:
-        return {}
-    except (OSError, ValueError) as exc:
-        logger.warning("%s unreadable, treated as empty: %s", path.name, exc)
-        return {}
-    accounts = raw.get("accounts") if isinstance(raw, dict) else None
-    return accounts if isinstance(accounts, dict) else {}
+        return WatchdogState()
+    except OSError as exc:
+        raise StateUnreadableError(f"{path.name}: {exc}") from exc
+    try:
+        raw = json.loads(text)
+        accounts = raw["accounts"]
+        if not isinstance(accounts, dict):
+            raise TypeError("accounts is not an object")
+        quarantined = raw.get("quarantined_at")
+        return WatchdogState(
+            {int(key): _account(key, value) for key, value in accounts.items()},
+            None if quarantined is None else _time(quarantined),
+        )
+    except StateCorruptError as exc:
+        raise StateCorruptError(f"{path.name}: {exc}") from exc
+    except (KeyError, TypeError, ValueError, AttributeError) as exc:
+        raise StateCorruptError(f"{path.name}: {exc}") from exc
 
 
 def load_state(data_dir: Path) -> dict[int, AccountRestarts]:
-    """Every account's state; a broken entry is skipped (logged)."""
-    found: dict[int, AccountRestarts] = {}
-    for key, raw in _read_raw(data_dir).items():
-        try:
-            found[int(key)] = _account(raw)
-        except (KeyError, TypeError, ValueError) as exc:
-            logger.warning("Terminal watchdog state of account %s ignored: %s", key, exc)
-    return found
+    """Lenient reader (API, tests): any read problem gives {} (logged at DEBUG)."""
+    try:
+        return read_state(data_dir).accounts
+    except (StateUnreadableError, StateCorruptError) as exc:
+        logger.debug("Terminal watchdog state not read: %s", exc)
+        return {}
 
 
 def latest_events(data_dir: Path) -> dict[int, RestartEvent]:
-    return {aid: s.last for aid, s in load_state(data_dir).items() if s.last is not None}
+    return {
+        aid: s.last_event for aid, s in load_state(data_dir).items() if s.last_event is not None
+    }
+
+
+def shown_event(state: AccountRestarts, now: datetime) -> RestartEvent | None:
+    """What the status bar shows: the latest real relaunch while it is at most
+    SHOW_RELAUNCH_FOR old, else the latest event of any kind."""
+    relaunch = state.last_relaunch
+    if relaunch is not None and now - relaunch.at <= SHOW_RELAUNCH_FOR:
+        return relaunch
+    return state.last_event or relaunch
+
+
+def quarantine(data_dir: Path) -> Path:
+    """Move a corrupt state file aside (``*.bad``, replacing an older one) before a rewrite."""
+    path = restarts_path(data_dir)
+    bad = path.with_name(path.name + ".bad")
+    os.replace(path, bad)
+    return bad
+
+
+def _dump_event(event: RestartEvent | None) -> dict[str, str] | None:
+    if event is None:
+        return None
+    return {
+        "at": _iso(event.at),
+        "reason": event.reason.value,
+        "terminal_path": event.terminal_path,
+        "detail": event.detail,
+    }
 
 
 def _dump(state: AccountRestarts) -> dict[str, Any]:
-    last = state.last
     return {
         "relaunches": [_iso(t) for t in state.relaunches],
-        "last": None
-        if last is None
-        else {
-            "at": _iso(last.at),
-            "reason": last.reason.value,
-            "terminal_path": last.terminal_path,
-            "detail": last.detail,
-        },
+        "last_relaunch": _dump_event(state.last_relaunch),
+        "last_event": _dump_event(state.last_event),
     }
 
 
 def save_account(data_dir: Path, account_id: int, state: AccountRestarts) -> None:
-    """Replace one account's entry (others kept), atomically. Raises OSError."""
-    with _lock:
-        accounts = _read_raw(data_dir)
-        accounts[str(account_id)] = _dump(state)
-        write_json_atomic(restarts_path(data_dir), {"accounts": accounts})
+    """Replace one account's entry (others kept), atomically. Raises OSError, StateUnreadableError
+    and StateCorruptError (never rewrites a file it could not read)."""
+    current = read_state(data_dir)
+    accounts = {str(aid): _dump(s) for aid, s in current.accounts.items()}
+    accounts[str(account_id)] = _dump(state)
+    data: dict[str, Any] = {"accounts": accounts}
+    if current.quarantined_at is not None:
+        data["quarantined_at"] = _iso(current.quarantined_at)
+    write_json_atomic(restarts_path(data_dir), data)
+
+
+def start_fresh(data_dir: Path, quarantined_at: datetime) -> None:
+    """After a quarantine: an empty state that remembers when (fail closed for an hour)."""
+    write_json_atomic(
+        restarts_path(data_dir), {"accounts": {}, "quarantined_at": _iso(quarantined_at)}
+    )

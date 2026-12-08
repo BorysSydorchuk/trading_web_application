@@ -126,18 +126,38 @@ def test_reset_connection_without_module_is_a_no_op() -> None:
     RealMt5Source(None).reset_connection(join_timeout_s=0)
 
 
-def test_hung_terminal_names_the_terminal_of_the_timed_out_call(terminal: Path) -> None:
+def test_hung_call_names_the_terminal_of_the_timed_out_call(terminal: Path) -> None:
     fake = FakeMt5()
     src, _ = make_source(fake, call_timeout_s=0.05)
-    assert src.hung_terminal() is None
+    assert src.hung_call() is None
     connect(src, terminal)
     fake.hang = threading.Event()
     try:
         with pytest.raises(Mt5Error):
             src.deals(0, 1)
-        assert src.hung_terminal() == terminal
+        hung = src.hung_call()
+        assert hung is not None
+        assert (hung.exe, hung.what) == (terminal, "history_deals_get")
     finally:
         fake.hang.set()
     fake.hang = None
     src.reset_connection(join_timeout_s=2)
-    assert src.hung_terminal() is None
+    assert src.hung_call() is None
+
+
+def test_abandoned_thread_warning_names_the_terminal(
+    terminal: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    fake = FakeMt5()
+    src, _ = make_source(fake, call_timeout_s=0.05)
+    connect(src, terminal)
+    release = threading.Event()
+    fake.hang = release
+    try:
+        with pytest.raises(Mt5Error):
+            src.deals(0, 1)
+        with caplog.at_level(logging.WARNING, logger="app.mt5.real"):
+            src.reset_connection(join_timeout_s=0.01)
+        assert str(terminal) in caplog.text
+    finally:
+        release.set()

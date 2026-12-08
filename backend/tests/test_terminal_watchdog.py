@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import logging
+import threading
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -19,6 +20,7 @@ from typing import Any
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from pydantic import SecretStr
 from sqlalchemy import Engine, text
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -27,7 +29,11 @@ from app.config_files import get_rules
 from app.db import make_session_factory
 from app.models import Account, SyncLog, Trade
 from app.models.enums import AccountPhase
+from app.mt5 import real
+from app.mt5.errors import Mt5Error, Mt5ErrorCode
 from app.mt5.fixture import FixtureMt5Source
+from app.mt5.real import HungCall
+from app.services import terminal_restarts
 from app.services.terminal_restarts import (
     RestartReason,
     latest_events,
@@ -38,6 +44,7 @@ from app.system.terminals import OWNED_FILE
 from app.system.win32 import ProcessId
 from app.worker import sync_job
 from app.worker.terminal_watchdog import RELAUNCH_LIMIT, TerminalWatchdog
+from tests.mt5.test_real import LOGIN, SERVER, FakeMt5, make_source
 from tests.test_sync import FIXTURES, SYMBOLS, password
 
 AT = datetime(2026, 12, 7, 10, 0, tzinfo=UTC)
@@ -52,6 +59,9 @@ class FakeProcs:
     procs: set[ProcessId] = field(default_factory=set)
     terminated: list[ProcessId] = field(default_factory=list)
     fail_list: bool = False
+    stuck: bool = False  # terminate fails: the process keeps running
+    session: Session | None = None  # records whether a transaction is open while stopping
+    in_transaction: list[bool] = field(default_factory=list)
 
     def processes_of(self, exe: Path) -> set[ProcessId]:
         if self.fail_list:
@@ -62,6 +72,10 @@ class FakeProcs:
         return proc in self.procs
 
     def terminate(self, proc: ProcessId) -> bool:
+        if self.session is not None:
+            self.in_transaction.append(self.session.in_transaction())
+        if self.stuck:
+            return False
         self.terminated.append(proc)
         self.procs.discard(proc)
         return True
@@ -70,12 +84,12 @@ class FakeProcs:
 @dataclass
 class FakeSource:
     resets: int = 0
-    hung: Path | None = None  # terminal whose call hangs in the shared source
+    hung: HungCall | None = None  # the call that hangs in the shared source
 
     def reset_connection(self, join_timeout_s: float = 10.0) -> None:
         self.resets += 1
 
-    def hung_terminal(self) -> Path | None:
+    def hung_call(self) -> HungCall | None:
         return self.hung
 
 
@@ -243,7 +257,7 @@ def test_a_timeout_caused_by_another_terminals_hung_call_triggers_nothing(
     account = add_account(session, exe)
     procs = FakeProcs({OURS})
     own(data_dir, exe, OURS)
-    src = FakeSource(hung=tmp_path / "other" / "terminal64.exe")
+    src = FakeSource(hung=HungCall(tmp_path / "other" / "terminal64.exe", "shutdown"))
 
     watchdog(data_dir, procs).after_sync(session, account, timeout_log(session, account), src, AT)
 
@@ -257,7 +271,7 @@ def test_a_timeout_of_this_terminals_own_hung_call_relaunches(
     account = add_account(session, exe)
     procs = FakeProcs({OURS})
     own(data_dir, exe, OURS)
-    src = FakeSource(hung=exe)
+    src = FakeSource(hung=HungCall(exe, "history_deals_get(position=1)"))
 
     watchdog(data_dir, procs).after_sync(session, account, timeout_log(session, account), src, AT)
 
@@ -625,14 +639,12 @@ def test_status_api_exposes_the_latest_restart(
     add_log(session, quiet, AT, ok=True)
 
     app.dependency_overrides[sync_status_api.utc_now] = lambda: AT + timedelta(seconds=5)
-    app.dependency_overrides[sync_status_api.terminal_restart_events] = lambda: latest_events(
-        data_dir
-    )
+    app.dependency_overrides[sync_status_api.terminal_restart_states] = lambda: load_state(data_dir)
     try:
         items = {i["account_id"]: i for i in client.get("/api/sync/status").json()["items"]}
     finally:
         app.dependency_overrides.pop(sync_status_api.utc_now, None)
-        app.dependency_overrides.pop(sync_status_api.terminal_restart_events, None)
+        app.dependency_overrides.pop(sync_status_api.terminal_restart_states, None)
 
     assert items[restarted.id]["terminal_restarted_at"] == "2026-12-07T10:00:00Z"
     assert items[restarted.id]["terminal_restart_reason"] == "unresponsive"
@@ -647,3 +659,238 @@ def test_status_api_reads_the_data_dir_by_default(
     item = client.get("/api/sync/status").json()["items"][0]
     assert "terminal_restarted_at" in item
     assert "terminal_restart_reason" in item
+
+
+# --- review round 1 ------------------------------------------------------------------------------
+
+
+class HangingShutdownMt5(FakeMt5):
+    def __init__(self) -> None:
+        super().__init__()
+        self.release = threading.Event()
+
+    def shutdown(self) -> None:
+        self.release.wait(5)
+        super().shutdown()
+
+
+def test_a_hung_shutdown_of_terminal_a_never_relaunches_terminal_b(
+    session: Session, data_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """CRITICAL review 1: a shutdown hangs in A's terminal (through ``_run`` directly); B's
+    connect is refused by the hung-call guard with a timeout; B's terminal must stay."""
+    monkeypatch.setattr(real, "SHUTDOWN_TIMEOUT_S", 0.05)
+    exe_a = tmp_path / "A" / "terminal64.exe"
+    exe_b = tmp_path / "B" / "terminal64.exe"
+    for path in (exe_a, exe_b):
+        path.parent.mkdir()
+        path.write_bytes(b"")
+    fake = HangingShutdownMt5()
+    src, _ = make_source(fake)
+    try:
+        src.connect(str(exe_a), LOGIN, SecretStr("pw"), SERVER, timeout_s=1)
+        src.shutdown()  # hangs inside A's terminal; shutdown never raises
+        with pytest.raises(Mt5Error) as refused:
+            src.connect(str(exe_b), LOGIN, SecretStr("pw"), SERVER, timeout_s=1)
+        assert refused.value.code is Mt5ErrorCode.TIMEOUT
+        hung = src.hung_call()
+        assert hung is not None
+        assert hung.exe == exe_a
+
+        account_b = add_account(session, exe_b)
+        procs = FakeProcs({OURS})
+        own(data_dir, exe_b, OURS)
+        message = refused.value.message
+        log = add_log(session, account_b, AT, ok=False, code="timeout", message=message)
+        watchdog(data_dir, procs).after_sync(session, account_b, log, src, AT)
+
+        assert procs.terminated == []
+        assert account_b.id not in latest_events(data_dir)
+    finally:
+        fake.release.set()
+
+
+def test_a_hung_call_of_an_unknown_terminal_counts_as_elsewhere(
+    session: Session, exe: Path, data_dir: Path
+) -> None:
+    account = add_account(session, exe)
+    procs = FakeProcs({OURS})
+    own(data_dir, exe, OURS)
+    src = FakeSource(hung=HungCall(None, "shutdown"))
+
+    watchdog(data_dir, procs).after_sync(session, account, timeout_log(session, account), src, AT)
+
+    assert (procs.terminated, src.resets) == ([], 0)
+
+
+def test_no_transaction_stays_open_while_the_terminal_is_stopped(
+    session: Session, exe: Path, data_dir: Path
+) -> None:
+    account = add_account(session, exe)
+    add_trade(session, account)
+    procs = FakeProcs({OURS}, session=session)
+    own(data_dir, exe, OURS)
+    log = loading_streak(session, account, 4, AT)
+
+    watchdog(data_dir, procs).after_sync(session, account, log, FakeSource(), AT)
+
+    assert procs.in_transaction == [False]
+
+
+def _write_state(data_dir: Path, account_id: int, relaunches: list[Any]) -> None:
+    data = {"accounts": {str(account_id): {"relaunches": relaunches}}}
+    restarts_path(data_dir).write_text(json.dumps(data), encoding="utf-8")
+
+
+def _iso(at: datetime) -> str:
+    return at.isoformat().replace("+00:00", "Z")
+
+
+def test_bad_relaunch_timestamps_are_dropped_one_by_one(
+    session: Session, exe: Path, data_dir: Path
+) -> None:
+    account = add_account(session, exe)
+    times = [_iso(AT - timedelta(minutes=m)) for m in (30, 20, 10)]
+    _write_state(data_dir, account.id, ["not a time", 17, *times])
+    assert len(load_state(data_dir)[account.id].relaunches) == 3
+
+    procs = FakeProcs({OURS})
+    own(data_dir, exe, OURS)
+    dog = watchdog(data_dir, procs)
+    dog.after_sync(session, account, timeout_log(session, account), FakeSource(), AT)
+
+    assert procs.terminated == []  # still 3 valid relaunches in the hour
+    assert latest_events(data_dir)[account.id].reason == RestartReason.LIMIT_REACHED
+
+
+def test_a_corrupt_state_file_fails_closed_and_is_quarantined(
+    session: Session, exe: Path, data_dir: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    account = add_account(session, exe)
+    restarts_path(data_dir).write_text('{"accounts": [oops', encoding="utf-8")
+    procs = FakeProcs({OURS})
+    own(data_dir, exe, OURS)
+    dog = watchdog(data_dir, procs)
+
+    with caplog.at_level(logging.ERROR, logger="app.worker.terminal_watchdog"):
+        dog.after_sync(session, account, timeout_log(session, account), FakeSource(), AT)
+
+    assert procs.terminated == []
+    bad = data_dir / "terminal_watchdog.json.bad"
+    assert bad.read_text(encoding="utf-8") == '{"accounts": [oops'
+    assert "terminal_watchdog.json" in caplog.text
+    # Still closed within the hour after the quarantine, open again after it.
+    later = AT + timedelta(minutes=30)
+    dog.after_sync(session, account, timeout_log(session, account, later), FakeSource(), later)
+    assert procs.terminated == []
+    after = AT + timedelta(minutes=61)
+    dog.after_sync(session, account, timeout_log(session, account, after), FakeSource(), after)
+    assert procs.terminated == [OURS]
+
+
+def test_an_unreadable_state_file_fails_closed_without_a_rewrite(
+    session: Session,
+    exe: Path,
+    data_dir: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    account = add_account(session, exe)
+    _write_state(data_dir, account.id, [])
+    before = restarts_path(data_dir).read_text(encoding="utf-8")
+
+    def locked(path: Path) -> str:
+        raise PermissionError("in use")
+
+    monkeypatch.setattr(terminal_restarts, "_read_text", locked)
+    procs = FakeProcs({OURS})
+    own(data_dir, exe, OURS)
+    with caplog.at_level(logging.ERROR, logger="app.worker.terminal_watchdog"):
+        watchdog(data_dir, procs).after_sync(
+            session, account, timeout_log(session, account), FakeSource(), AT
+        )
+
+    assert procs.terminated == []
+    assert "unreadable" in caplog.text
+    monkeypatch.undo()
+    assert restarts_path(data_dir).read_text(encoding="utf-8") == before
+
+
+def test_a_dead_reset_does_not_use_the_relaunch_budget(
+    session: Session, exe: Path, data_dir: Path
+) -> None:
+    account = add_account(session, exe)
+    procs = FakeProcs()
+    dog = watchdog(data_dir, procs)
+    for i in range(4):
+        at = AT + timedelta(minutes=i)
+        dog.after_sync(session, account, timeout_log(session, account, at), FakeSource(), at)
+    state = load_state(data_dir)[account.id]
+    assert state.relaunches == ()
+    assert state.last_relaunch is not None
+    assert state.last_relaunch.reason == RestartReason.DEAD
+
+    procs.procs = {OURS}
+    own(data_dir, exe, OURS)
+    at = AT + timedelta(minutes=5)
+    dog.after_sync(session, account, timeout_log(session, account, at), FakeSource(), at)
+    assert procs.terminated == [OURS]
+
+
+def test_a_stop_that_failed_does_not_use_the_budget(
+    session: Session, exe: Path, data_dir: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    account = add_account(session, exe)
+    procs = FakeProcs({OURS}, stuck=True)
+    own(data_dir, exe, OURS)
+
+    with caplog.at_level(logging.WARNING, logger="app.worker.terminal_watchdog"):
+        watchdog(data_dir, procs).after_sync(
+            session, account, timeout_log(session, account), FakeSource(), AT
+        )
+
+    assert load_state(data_dir)[account.id].relaunches == ()
+    assert "did not stop" in caplog.text
+
+
+def test_skip_and_limit_events_keep_the_last_real_relaunch(
+    app: FastAPI, client: TestClient, session: Session, exe: Path, data_dir: Path
+) -> None:
+    account = add_account(session, exe, login=7010)
+    procs = FakeProcs({OURS})
+    own(data_dir, exe, OURS)
+    dog = watchdog(data_dir, procs)
+    dog.after_sync(session, account, timeout_log(session, account), FakeSource(), AT)
+    procs.procs = {OWNER}  # the owner opened the terminal himself
+    skip_at = AT + timedelta(minutes=5)
+    dog.after_sync(session, account, timeout_log(session, account, skip_at), FakeSource(), skip_at)
+
+    state = load_state(data_dir)[account.id]
+    assert state.last_relaunch is not None
+    assert (state.last_relaunch.reason, state.last_relaunch.at) == (RestartReason.UNRESPONSIVE, AT)
+    assert state.last_event is not None
+    assert state.last_event.reason == RestartReason.SKIPPED_NOT_OURS
+
+    def status_at(now: datetime) -> dict[str, Any]:
+        app.dependency_overrides[sync_status_api.utc_now] = lambda: now
+        app.dependency_overrides[sync_status_api.terminal_restart_states] = lambda: load_state(
+            data_dir
+        )
+        try:
+            items = client.get("/api/sync/status").json()["items"]
+        finally:
+            app.dependency_overrides.pop(sync_status_api.utc_now, None)
+            app.dependency_overrides.pop(sync_status_api.terminal_restart_states, None)
+        item: dict[str, Any] = next(i for i in items if i["account_id"] == account.id)
+        return item
+
+    within = status_at(AT + timedelta(minutes=10))
+    assert (within["terminal_restart_reason"], within["terminal_restarted_at"]) == (
+        "unresponsive",
+        "2026-12-07T10:00:00Z",
+    )
+    later = status_at(AT + timedelta(minutes=31))
+    assert (later["terminal_restart_reason"], later["terminal_restarted_at"]) == (
+        "skipped_not_ours",
+        "2026-12-07T10:05:00Z",
+    )

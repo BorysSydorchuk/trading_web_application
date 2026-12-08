@@ -24,6 +24,7 @@ import logging
 import threading
 import time
 from collections.abc import Callable, Iterable
+from dataclasses import dataclass
 from decimal import Decimal
 from pathlib import Path
 from typing import Any, Protocol, cast
@@ -134,6 +135,14 @@ class Mt5Module(Protocol):
     def ORDER_TYPE_BUY(self) -> int: ...  # noqa: N802 - MetaTrader5 module constant
     @property
     def ORDER_TYPE_SELL(self) -> int: ...  # noqa: N802 - MetaTrader5 module constant
+
+
+@dataclass(frozen=True)
+class HungCall:
+    """A module call still running after its timeout: its terminal (None: unknown) and label."""
+
+    exe: Path | None
+    what: str
 
 
 def load_module() -> Mt5Module:
@@ -280,9 +289,11 @@ class RealMt5Source:
         self._thread: threading.Thread | None = None
         self._thread_what = ""  # label of that call, for the hung-call message
         self._exe: Path | None = None  # terminal of the current connection
-        # Terminal whose call timed out (the guard is source-wide: the watchdog must know
-        # which terminal hangs before it blames the account whose connect was refused).
-        self._hung_exe: Path | None = None
+        # Terminal of the tracked thread's call. The hung-call guard is source-wide, so the
+        # watchdog must know which terminal hangs before it blames the account whose
+        # connect was refused; ``_refused_by`` keeps that answer after the thread ended.
+        self._thread_exe: Path | None = None
+        self._refused_by: HungCall | None = None
 
     # -- plumbing ---------------------------------------------------------------
 
@@ -294,6 +305,7 @@ class RealMt5Source:
     def _ensure_idle(self) -> None:
         """Never enter the module while a timed-out call is still running inside it."""
         if self._thread is not None and self._thread.is_alive():
+            self._refused_by = HungCall(self._thread_exe, self._thread_what)
             raise Mt5Error(
                 Mt5ErrorCode.TIMEOUT,
                 f"previous MT5 call {self._thread_what} still running; restart the terminal/worker",
@@ -317,6 +329,7 @@ class RealMt5Source:
         thread = threading.Thread(target=target, name=f"mt5-{what}", daemon=True)
         self._thread = thread
         self._thread_what = what
+        self._thread_exe = self._exe
         thread.start()
         if not done.wait(timeout_s):
             raise Mt5Error(
@@ -355,7 +368,6 @@ class RealMt5Source:
         except Mt5Error as exc:
             if exc.code is Mt5ErrorCode.TIMEOUT:
                 self._broken = exc
-                self._hung_exe = self._exe
             raise
         except Exception as exc:  # the C extension raising: keep a short, masked message
             raise Mt5Error(
@@ -407,7 +419,7 @@ class RealMt5Source:
         # A timed-out call still inside the module: refuse, keep the broken state.
         self._ensure_idle()
         self._broken = None
-        self._hung_exe = None
+        self._refused_by = None
         self._exe = exe
         logger.info("MT5 connect: %s login=%s server=%s", exe, login, server)
         before = self._windows.snapshot(exe) if self._windows is not None else set()
@@ -458,21 +470,29 @@ class RealMt5Source:
         if thread is not None and thread.is_alive():
             thread.join(join_timeout_s)
         if thread is not None and thread.is_alive():
+            # MetaTrader5 is not reentrant: the next connect may enter the module while this
+            # thread is still inside it. Accepted only after its terminal was stopped.
             logger.warning(
-                "MT5 call %s still running after the terminal stopped; abandoning it",
+                "MT5 call %s (terminal %s) still running after the terminal stopped; abandoning it",
                 self._thread_what,
+                self._thread_exe,
             )
         else:
             self.shutdown()
         self._thread = None
         self._thread_what = ""
+        self._thread_exe = None
+        self._refused_by = None
         self._broken = None
-        self._hung_exe = None
         self._connected = False
 
-    def hung_terminal(self) -> Path | None:
-        """The terminal whose call timed out and has not been reset/reconnected since."""
-        return self._hung_exe
+    def hung_call(self) -> HungCall | None:
+        """The module call still running after its timeout (any tracked call, shutdown
+        included), else the one that last refused a call; None when nothing hangs."""
+        thread = self._thread
+        if thread is not None and thread.is_alive():
+            return HungCall(self._thread_exe, self._thread_what)
+        return self._refused_by
 
     def shutdown(self) -> None:
         if self._module is None:

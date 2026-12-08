@@ -20,7 +20,7 @@ from app.models import Account, SyncLog
 from app.models.enums import AccountStatus
 from app.mt5.errors import Mt5ErrorCode
 from app.schemas.sync_status import AccountSyncStatus, SyncState, SyncStatusList
-from app.services.terminal_restarts import RestartEvent, latest_events
+from app.services.terminal_restarts import AccountRestarts, load_state, shown_event
 
 logger = logging.getLogger(__name__)
 
@@ -40,9 +40,10 @@ def utc_now() -> datetime:
     return datetime.now(UTC)
 
 
-def terminal_restart_events() -> dict[int, RestartEvent]:
-    """Dependency: the terminal watchdog's latest event per account (DATA_DIR file)."""
-    return latest_events(get_settings().data_dir)
+def terminal_restart_states() -> dict[int, AccountRestarts]:
+    """Dependency: the terminal watchdog's state per account (DATA_DIR file). A file being
+    replaced or broken reads as empty (logged at DEBUG); the worker owns its repair."""
+    return load_state(get_settings().data_dir)
 
 
 def expected_interval(at: datetime) -> timedelta:
@@ -89,7 +90,7 @@ def sync_state(latest: SyncLog | None, now: datetime) -> SyncState:
 def sync_status(
     db: Session = Depends(get_db),
     now: datetime = Depends(utc_now),
-    restarts: dict[int, RestartEvent] = Depends(terminal_restart_events),
+    restarts: dict[int, AccountRestarts] = Depends(terminal_restart_states),
 ) -> SyncStatusList:
     accounts = db.scalars(
         select(Account)
@@ -123,7 +124,8 @@ def sync_status(
         success = last_ok.get(account.id)
         # Error details of a failed attempt or of a successful one with a warning.
         failed = row is not None and row.ok is not None and row.error_code is not None
-        restart = restarts.get(account.id)
+        state = restarts.get(account.id)
+        restart = shown_event(state, now) if state is not None else None
         items.append(
             AccountSyncStatus(
                 account_id=account.id,
