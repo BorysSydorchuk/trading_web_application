@@ -121,9 +121,11 @@ export interface DigestReviewAnswer {
 }
 
 export interface AiReview {
-  status: 'ok' | 'failed_grounding'
+  status: 'ok' | 'failed_grounding' | 'failed_schema'
   answer: DigestReviewAnswer | null
   problems: string[]
+  /** Soft-limit fixes made by the backend (owner 2026-12-08); absent in older reviews. */
+  fixups?: string[]
   next_focus: {
     rule: string
     metric: string

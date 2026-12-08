@@ -125,6 +125,7 @@ class _Run:
     effort: AnthropicEffort
     clock: Callable[[], float]
     now: Callable[[], datetime]
+    observe: Callable[[ModelReply], None] | None = None  # sees every reply (raw output)
     usage: TokenUsage = field(default_factory=TokenUsage)
     costs: list[Decimal | None] = field(default_factory=list)
 
@@ -143,6 +144,8 @@ class _Run:
         reply: ModelReply | None = None
         try:
             reply = self.client.create(request)
+            if self.observe is not None:
+                self.observe(reply)
             output = _converted(self.convert, parse_reply(reply))
         except AiCallError as exc:
             self._record(model, reply, started, fallback, exc.kind)
@@ -258,6 +261,7 @@ class CallSpec:
     convert: Callable[[dict[str, Any]], Any]
     purpose: str
     trade_id: int | None = None
+    observe: Callable[[ModelReply], None] | None = None  # e.g. keep the raw text for diagnosis
 
 
 def call_model(
@@ -283,6 +287,7 @@ def call_model(
         effort=settings.effort,
         clock=clock,
         now=now,
+        observe=spec.observe,
     )
     started = clock()
     reply, output, fallback_used = _call_with_fallback(run, settings, started)

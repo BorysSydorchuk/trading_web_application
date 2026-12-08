@@ -3,10 +3,13 @@
 
 The backend's findings (`app.services.digest_insights`) go to the model with Ukrainian labels
 only; the model picks, interprets and writes a structured answer (pydantic
-``DigestReviewAnswer``). One extra call only when the answer does not fit the schema. Then a
-grounding check: every number must occur in the input, every claim needs evidence ids from
-the input, the discipline count and the focus verdict must equal the backend's, and no raw
-key may appear. A failed check is kept as ``failed_grounding`` (no retry).
+``DigestReviewAnswer``). Soft limits (item counts, text lengths, claims without evidence) are
+fixed in the backend (``digest_review_fixups``). Then a grounding check: every number must
+occur in the input, every claim needs evidence ids from the input, the discipline count and
+the focus verdict must equal the backend's, and no raw key may appear. A hard failure (shape,
+nothing usable, grounding) gets ONE more call (owner 2026-12-08); a second failure is stored
+as ``failed_schema`` / ``failed_grounding`` (never an HTTP error), and the raw output of every
+failed attempt goes to ``logs/ai_debug/``.
 """
 
 from __future__ import annotations
@@ -19,21 +22,21 @@ from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
+from pathlib import Path
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from app.domain.extraction import InvalidAnswer
 from app.domain.money_text import has_money, redact_money_and_sizes
-from app.services.ai.client import ModelClient
+from app.services.ai.client import ModelClient, ModelReply
+from app.services.ai.debug_dump import FailedAttempt, save_failed_attempt
+from app.services.ai.digest_review_fixups import MAX_TEXT, fix_up
 from app.services.ai.extraction import (
     CallSpec,
     ExtractionFailed,
     ExtractionSettings,
-    ModelCall,
-    UsageSummary,
     call_model,
-    usage_summary,
 )
 from app.services.ai.prompt import load_prompt
 from app.services.ai.usage_log import UsageLog
@@ -42,7 +45,6 @@ logger = logging.getLogger(__name__)
 
 PURPOSE = "digest_review"
 PROMPT_FILE = "digest_review.md"
-MAX_TEXT = 400
 MAX_JOURNAL_CHARS = 1200
 # Journal texts sent at most (a trend or MFE finding may cite many trades): bounded prompt size.
 MAX_JOURNAL_TRADES = 20
@@ -58,6 +60,9 @@ type Json = dict[str, Any]
 
 
 # --- answer ----------------------------------------------------------------------------------
+
+
+ATTEMPTS = 2  # the first call + one more on a hard failure
 
 
 class _Strict(BaseModel):
@@ -113,31 +118,45 @@ def _nullable(schema: Json) -> Json:
 
 
 _STR = {"type": "string"}
+
+
+def _text(limit: int = MAX_TEXT) -> Json:
+    return {"type": "string", "description": f"Non-empty, at most {limit} characters."}
+
+
+def _list(items: Json, limit: int, what: str = "") -> Json:
+    return {"type": "array", "items": items, "description": f"At most {limit} items{what}."}
+
+
 _CLAIM = _obj(
     {
-        "claim": _STR,
-        "evidence_trade_ids": {"type": "array", "items": {"type": "integer"}},
-        "numbers": {"type": "array", "items": _STR},
+        "claim": _text(),
+        "evidence_trade_ids": {
+            "type": "array",
+            "items": {"type": "integer"},
+            "description": "At least 1 and at most 50 trade ids, taken from the input findings.",
+        },
+        "numbers": _list(_STR, 8),
     }
 )
 REVIEW_SCHEMA: Json = _obj(
     {
-        "headline": _STR,
-        "worked": {"type": "array", "items": _CLAIM},
-        "cost_me": {"type": "array", "items": _CLAIM},
+        "headline": _text(),
+        "worked": _list(_CLAIM, 3, ", most important first"),
+        "cost_me": _list(_CLAIM, 3, ", most important first"),
         "discipline": _obj(
             {
                 "violations_count": {"type": "integer"},
                 "r_cost": _nullable(_STR),
-                "top_violation": _nullable(_STR),
+                "top_violation": _nullable(_text()),
             }
         ),
-        "emotions": {"type": "array", "items": _CLAIM},
+        "emotions": _list(_CLAIM, 2),
         "last_focus_review": _nullable(
             _obj(
                 {
-                    "focus": _STR,
-                    "measured_result": _STR,
+                    "focus": _text(),
+                    "measured_result": _text(),
                     "verdict": {
                         "type": "string",
                         "enum": ["покращилось", "без змін", "гірше", "без угод", "не виміряно"],
@@ -145,20 +164,46 @@ REVIEW_SCHEMA: Json = _obj(
                 }
             )
         ),
-        "next_focus": _nullable(_obj({"finding_id": _STR, "rule": _STR, "metric": _STR})),
-        "data_warnings": {"type": "array", "items": _STR},
+        "next_focus": _nullable(
+            _obj(
+                {
+                    "finding_id": {
+                        "type": "string",
+                        "description": "The `id` of one focusable input finding (<= 10 chars).",
+                    },
+                    "rule": _text(),
+                    "metric": _text(),
+                }
+            )
+        ),
+        "data_warnings": _list(_STR, 5),
     }
 )
 
 
-def parse_answer(answer: Mapping[str, Any]) -> DigestReviewAnswer:
-    """Schema guard (InvalidAnswer → one more call by `review_digest`)."""
+def _error_fields(exc: ValidationError) -> str:
+    """`discipline.violations_count: int_parsing; ...`: field paths and error types only,
+    never the values."""
+    return "; ".join(
+        f"{'.'.join(str(part) for part in err['loc']) or '(root)'}: {err['type']}"
+        for err in exc.errors()
+    )
+
+
+@dataclass(frozen=True)
+class ParsedAnswer:
+    answer: DigestReviewAnswer
+    fixups: list[str]
+
+
+def parse_answer(answer: Mapping[str, Any], payload: Mapping[str, Any]) -> ParsedAnswer:
+    """Soft-limit fix-ups, then the strict schema guard (InvalidAnswer naming the failing
+    fields → one more call by `review_digest`)."""
+    fixed, fixups = fix_up(answer, payload)
     try:
-        return DigestReviewAnswer.model_validate(answer)
+        return ParsedAnswer(DigestReviewAnswer.model_validate(fixed), fixups)
     except ValidationError as exc:
-        raise InvalidAnswer(
-            f"review does not match the schema: {exc.error_count()} errors"
-        ) from None
+        raise InvalidAnswer(f"review does not match the schema: {_error_fields(exc)}") from None
 
 
 # --- payload ---------------------------------------------------------------------------------
@@ -422,17 +467,51 @@ def raw_keys_in(payload: Any, raw_keys: Iterable[str]) -> list[str]:
 # --- call ------------------------------------------------------------------------------------
 
 
+Status = Literal["ok", "failed_grounding", "failed_schema"]
+
+
 @dataclass(frozen=True)
 class ReviewOutcome:
-    status: Literal["ok", "failed_grounding"]
-    answer: DigestReviewAnswer
+    status: Status
+    answer: DigestReviewAnswer | None  # None after a schema failure
     problems: list[str]
-    usage: UsageSummary
-    model: str
+    fixups: list[str]
+    model: str | None
 
 
 def _utc_now() -> datetime:
     return datetime.now(UTC)
+
+
+@dataclass
+class _Attempts:
+    """The hard-failure loop of one review: keeps the raw text of each reply."""
+
+    payload: Mapping[str, Any]
+    raw_keys: list[str]
+    debug_dir: Path | None
+    now: Callable[[], datetime]
+    last_reply: ModelReply | None = None
+
+    def keep(self, reply: ModelReply) -> None:
+        self.last_reply = reply
+
+    def failed(self, attempt: int, kind: str, problems: Sequence[str]) -> None:
+        if self.debug_dir is None:
+            return
+        reply = self.last_reply
+        save_failed_attempt(
+            self.debug_dir,
+            FailedAttempt(
+                at=self.now(),
+                purpose=PURPOSE,
+                attempt=attempt,
+                model=reply.model if reply is not None else None,
+                kind=kind,
+                problems=problems,
+                raw_output=reply.text if reply is not None else None,
+            ),
+        )
 
 
 def review_digest(
@@ -442,34 +521,49 @@ def review_digest(
     client: ModelClient,
     settings: ExtractionSettings,
     usage_log: UsageLog,
+    debug_dir: Path | None = None,
     clock: Callable[[], float] = time.monotonic,
     now: Callable[[], datetime] = _utc_now,
 ) -> ReviewOutcome:
-    """One call (+ one more only on a schema failure). Raises ExtractionFailed / PromptError."""
+    """Up to ATTEMPTS calls: one more only on a hard failure (shape / nothing usable /
+    grounding). Each attempt is one billed usage line. Raises ExtractionFailed for call
+    errors (auth, timeout, ...) and PromptError; a bad answer never raises."""
+    run = _Attempts(payload, list(raw_keys), debug_dir, now)
     spec = CallSpec(
         system=load_prompt(PROMPT_FILE).strip() + "\n",
         schema=REVIEW_SCHEMA,
         text=json.dumps(payload, ensure_ascii=False, indent=1),
-        convert=parse_answer,
+        convert=lambda answer: parse_answer(answer, payload),
         purpose=PURPOSE,
+        observe=run.keep,
     )
 
-    def attempt() -> ModelCall:
-        # call_model writes one usage-log line per attempt (the retry is logged and billed too)
-        return call_model(
-            spec, client=client, settings=settings, usage_log=usage_log, clock=clock, now=now
-        )
+    def one(attempt: int) -> ReviewOutcome:
+        run.last_reply = None
+        try:
+            call = call_model(
+                spec, client=client, settings=settings, usage_log=usage_log, clock=clock, now=now
+            )
+        except ExtractionFailed as exc:
+            if exc.kind != "invalid_output":
+                raise
+            problems = [f"відповідь ШІ не відповідає формату: {exc.message}"]
+            run.failed(attempt, "schema", problems)
+            return ReviewOutcome("failed_schema", None, problems, [], None)
+        parsed: ParsedAnswer = call.output
+        if parsed.fixups:
+            logger.warning("AI digest review fixed up: %s", "; ".join(parsed.fixups))
+        problems = grounding_problems(parsed.answer, payload, run.raw_keys)
+        status: Status = "failed_grounding" if problems else "ok"
+        if problems:
+            logger.warning("AI digest review failed the grounding check: %s", "; ".join(problems))
+            run.failed(attempt, "grounding", problems)
+        return ReviewOutcome(status, parsed.answer, problems, parsed.fixups, call.reply.model)
 
-    try:
-        call = attempt()
-    except ExtractionFailed as exc:
-        if exc.kind != "invalid_output":
-            raise
-        logger.warning("AI digest review: answer did not fit the schema, one more call")
-        call = attempt()
-    answer: DigestReviewAnswer = call.output
-    problems = grounding_problems(answer, payload, raw_keys)
-    status: Literal["ok", "failed_grounding"] = "failed_grounding" if problems else "ok"
-    if problems:
-        logger.warning("AI digest review failed the grounding check: %s", "; ".join(problems))
-    return ReviewOutcome(status, answer, problems, usage_summary(call, clock), call.reply.model)
+    outcome = one(1)
+    for attempt in range(2, ATTEMPTS + 1):
+        if outcome.status == "ok":
+            break
+        logger.warning("AI digest review: %s, one more call", outcome.status)
+        outcome = one(attempt)
+    return outcome

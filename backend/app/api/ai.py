@@ -7,6 +7,7 @@ from __future__ import annotations
 import logging
 from dataclasses import replace
 from datetime import UTC, datetime
+from pathlib import Path
 
 from fastapi import APIRouter, Depends, Request
 from sqlalchemy.orm import Session
@@ -29,6 +30,7 @@ from app.models.enums import BiasKind
 from app.schemas import ai as schemas
 from app.services.ai.bias_extraction import BiasExtractionOutcome, extract_bias_fields
 from app.services.ai.client import ModelClient, shared_client
+from app.services.ai.debug_dump import DEBUG_DIR_NAME
 from app.services.ai.extraction import (
     ExtractionFailed,
     ExtractionOutcome,
@@ -73,6 +75,11 @@ def key_out(status: KeyStatus) -> schemas.AiKeyOut:
 
 def get_usage_log() -> UsageLog:
     return UsageLog(usage_log_path(get_settings()))
+
+
+def get_ai_debug_dir() -> Path:
+    """Where the raw output of failed AI attempts goes (logs/ai_debug/, owner 2026-12-08)."""
+    return get_settings().log_dir_path / DEBUG_DIR_NAME
 
 
 def _usage_out(usage: UsageSummary) -> schemas.ExtractUsageOut:

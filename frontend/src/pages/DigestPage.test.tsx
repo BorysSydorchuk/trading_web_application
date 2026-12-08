@@ -310,4 +310,15 @@ describe('DigestPage', () => {
     expect(summary.closest('details')).toHaveAttribute('open')
     expect(screen.getByRole('link', { name: uk.digests.ai.tradeChipLabel(45) })).toBeVisible()
   })
+
+  it('a review whose format failed twice also opens the deterministic findings (owner 2026-12-08)', async () => {
+    const problems = ['відповідь ШІ не відповідає формату: discipline.violations_count: int_parsing']
+    serveDigest(fixtureDigest({ ai_review: fixtureAiReview({ status: 'failed_schema', answer: null, problems }) }))
+    mockApi(http.get('/api/digests/:id/insights', () => HttpResponse.json(fixtureInsights({ all_findings: [fixtureFinding()] }))))
+    render()
+    await screen.findByRole('heading', { name: 'Тиждень 9–15 лист. 2026' })
+    expect(within(aiSection()).getByText(uk.digests.ai.failed)).toBeInTheDocument()
+    const summary = await screen.findByText(uk.digests.insights.count(1))
+    expect(summary.closest('details')).toHaveAttribute('open')
+  })
 })
