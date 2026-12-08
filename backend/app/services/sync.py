@@ -78,14 +78,12 @@ from app.services.excursions import (
 from app.services.excursions import Fetched as ExcursionFetched
 from app.services.fx_sync import FxFetched, fetch_fx, write_fx
 from app.services.sl_pending import (
-    SL_LOOKUP_PENDING,
-    FailedLookup,
     SlPendingStore,
-    failed_message,
-    read_opening_orders,
-    read_retry_positions,
+    SlRead,
+    read_sl,
     retry_positions,
     save_pending,
+    warning_of,
 )
 from app.services.starting_balance_suggestion import FirstDeposit, read_history_deposit
 from app.services.trade_writer import (
@@ -145,10 +143,7 @@ class Fetched:
     # ``first_deposit`` is the answer, None = no deposit in the history).
     deposit_checked: bool = False
     first_deposit: FirstDeposit | None = None
-    # Opening-order lookups that failed for one trade (retried next sync), and positions
-    # whose lookup is settled (answered, or no entry deal to look up).
-    sl_failed: tuple[FailedLookup, ...] = ()
-    sl_settled: frozenset[int] = frozenset()
+    sl: SlRead | None = None  # opening-order lookups, their failures (`sl_pending`)
 
 
 # A terminal the worker has just started answers history/positions calls with empty lists
@@ -372,18 +367,10 @@ def fetch(
         lo, hi = server_epoch_range(window_from, now, conversion)
         ensure_terminal_ready(source, lo, hi, balance=info.balance, pause=pause)
         read = read_trading(source, lo, hi, open_pids, pause=pause)
-        retried = read_retry_positions(source, set(retry_pids) - read.pids)
-        own_deals = {**read.own, **retried}
-        by_ticket, positions, pids = read.by_ticket, read.positions, read.pids | set(retried)
-
-        opening: dict[int, int] = {}
+        sl = read_sl(source, account.id, read.own, read.pids, retry_pids, _is_entry)
+        by_ticket, positions, pids = read.by_ticket, read.positions, set(sl.pids)
         for pid in sorted(pids):
-            own = own_deals[pid]
-            by_ticket.update((d.ticket, d) for d in own)
-            entries = sorted((d for d in own if _is_entry(d)), key=lambda d: (d.time, d.ticket))
-            if entries:
-                opening[pid] = entries[0].order
-        lookups = read_opening_orders(source, account.id, opening)
+            by_ticket.update((d.ticket, d) for d in sl.own[pid])
 
         for symbol in sorted({d.symbol for d in by_ticket.values() if _is_trade_deal(d)}):
             if symbol not in specs:
@@ -412,7 +399,7 @@ def fetch(
         window_from=window_from,
         specs=specs,
         deals=sorted(by_ticket.values(), key=lambda d: (d.time, d.ticket)),
-        orders=lookups.orders,
+        orders=sl.orders,
         positions=positions,
         position_ids=pids,
         unconfirmed_closes=read.unconfirmed,
@@ -420,8 +407,7 @@ def fetch(
         excursions=found,
         deposit_checked=checked,
         first_deposit=deposit,
-        sl_failed=lookups.failed,
-        sl_settled=lookups.answered | (pids - opening.keys()),
+        sl=sl,
     )
 
 
@@ -537,6 +523,7 @@ def write(
         currency=fetched.info.currency,
         specs=fetched.specs,
         fx_loss=fx_loss,
+        keep_order_sl=fetched.sl.order_failed if fetched.sl is not None else frozenset(),
     )
     counts = write_trades(session, account, batch, rules, symbols)
     counters.trades_created = counts.created
@@ -588,19 +575,6 @@ def history_window_start(
 def skipped_message(skipped: list[SkippedPosition]) -> str:
     details = "; ".join(f"{s.position_id}: {s.reason}" for s in skipped)
     return f"{len(skipped)} positions skipped: {details}"
-
-
-def warning_of(counters: Counters, fetched: Fetched) -> tuple[str, str] | None:
-    """(code, message) of a successful sync that needs attention, else None."""
-    parts: list[str] = []
-    code = None
-    if counters.skipped:
-        code = POSITIONS_SKIPPED
-        parts.append(skipped_message(counters.skipped))
-    if fetched.sl_failed:
-        code = code or SL_LOOKUP_PENDING
-        parts.append(failed_message(fetched.sl_failed))
-    return None if code is None else (code, _short("; ".join(parts)))
 
 
 def _short(text: str) -> str:
@@ -681,10 +655,11 @@ def sync_account(
                 len(fetched.unconfirmed_closes),
                 ", ".join(str(pid) for pid in sorted(fetched.unconfirmed_closes)),
             )
-        warning = warning_of(counters, fetched)
+        skipped = (POSITIONS_SKIPPED, skipped_message(counters.skipped))
+        warning = warning_of(skipped if counters.skipped else None, fetched.sl)
         if warning is not None:
             # A successful sync with a warning: shown as `warning` in the sync status.
-            log.error_code, log.error_message = warning
+            log.error_code, log.error_message = warning[0], _short(warning[1])
         session.commit()
         logger.info(
             "Account %s synced: %s deals, %s new, %s updated trades, %s open, %s symbols%s",
@@ -696,7 +671,7 @@ def sync_account(
             counters.symbols_synced,
             f", {len(counters.skipped)} positions skipped" if counters.skipped else "",
         )
-        save_pending(sl_pending, account_id, retry, fetched.sl_settled, fetched.sl_failed)
+        save_pending(sl_pending, account_id, retry, fetched.sl)
         _store_excursions(session, account_id, fetched, now_utc)
         _sink_positions(positions_sink, account_id, fetched, now_utc)
         _sink_deposit(deposit_sink, account_id, fetched, now_utc)
