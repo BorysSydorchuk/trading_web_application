@@ -570,7 +570,4 @@ def test_complement_rule_stays_within_one_dimension() -> None:
     ]
     result = build_insights(inp(week))
     assert find(result, "Сесія", "Лондон") is not None
-    assert (
-        find(result, "Емоція до входу", "Реванш") is not None
-        or find(result, "Емоція до входу", "Помста") is not None
-    )
+    assert find(result, "Емоція до входу", "Помста") is not None
