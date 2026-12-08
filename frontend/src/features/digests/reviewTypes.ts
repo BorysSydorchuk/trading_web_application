@@ -22,6 +22,9 @@ export interface Finding {
   sum_pct: string | null
   impact_r: string
   score: string
+  /** «решта»: the same scope and period minus the group (owner 2026-12-08); absent for non-group findings and older data. */
+  rest_trades?: number | null
+  rest_sum_r?: string | null
   /** 3 ≤ n < 5: «мало даних». */
   small: boolean
   /** Weekly only: counted over the 4-week lookback. */

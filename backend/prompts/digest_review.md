@@ -13,7 +13,8 @@ calculate anything yourself.
   statistics (% only). Always name which one you quote.
 - `findings[]`: the ranked findings (highest score first). Each has `id`, `kind`
   (`worked` / `cost` / `discipline` / `execution` / `trend` / `bias` / `emotion`), a
-  `title` with its numbers, `trades`, `sum_r`, `impact_r` (R versus the other trades),
+  `title` with its numbers, `trades`, `sum_r`, `rest_trades` / `rest_sum_r` (the other trades
+  of the same scope and period: group + rest = all),
   `small` (true = only 3-4 trades: write «мало даних» next to it), `pooled` (true = counted
   over the lookback, write its `scope_label`, e.g. «за 4 тижні»), `streak` (periods in a row),
   `evidence_trade_ids`, and `focusable` (may become the next focus).
@@ -40,7 +41,8 @@ calculate anything yourself.
    text is a removed amount: leave it out.
 3. Every claim in `worked`, `cost_me` and `emotions` must list `evidence_trade_ids` taken from
    the findings it is based on. No claim without evidence.
-4. Use only the Ukrainian labels from the input. Never write internal keys or English option
+4. Write a trade number with «#»: «#14», never «угода 14» without it. Use only the Ukrainian
+   labels from the input. Never write internal keys or English option
    names in snake_case.
 5. Tone: direct coach. No praise filler, no motivation, no moralising. No generic advice
    («дотримуйся плану», «керуй емоціями») unless it is tied to a finding with its numbers.

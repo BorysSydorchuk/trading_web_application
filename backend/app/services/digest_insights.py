@@ -332,6 +332,8 @@ def finding_json(f: dit.Finding) -> Json:
         "streak": f.streak,
         "evidence_trade_ids": list(f.evidence_trade_ids),
         "focusable": f.focusable,
+        "rest_trades": f.rest_trades,
+        "rest_sum_r": num(f.rest_sum_r),
     }
 
 
