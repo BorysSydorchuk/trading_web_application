@@ -12,13 +12,29 @@ finding carries Ukrainian labels.
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, replace
 from datetime import date
 from decimal import Decimal
 from typing import Literal
 
-type Key = str | int | bool
-type Verdict = Literal["покращилось", "без змін", "гірше"]
+from app.domain.digest_insights_types import (
+    BiasBlock,
+    BiasDays,
+    Discipline,
+    Execution,
+    Finding,
+    FocusReview,
+    Insights,
+    Key,
+    PeriodRow,
+    PlannedRr,
+    Side,
+    Streak,
+    Totals,
+    Trend,
+    Verdict,
+    ViolationRow,
+)
 
 ZERO = Decimal(0)
 HUNDRED = Decimal(100)
@@ -132,151 +148,7 @@ class InsightInput:
     bias_marks: tuple[BiasMark, ...]
     labels: Labels
     previous_focus: FocusDefinition | None
-
-
-# --- output ----------------------------------------------------------------------------------
-
-
-@dataclass(frozen=True)
-class Finding:
-    id: str
-    kind: str
-    dimension: str  # internal name (focus definition); never sent to the model
-    key: Key | None  # internal key (focus definition); never sent to the model
-    dimension_label: str
-    key_label: str
-    title: str
-    trades: int
-    r_n: int
-    win_rate: Decimal | None
-    sum_r: Decimal
-    avg_r: Decimal | None
-    sum_pct: Decimal
-    impact_r: Decimal
-    score: Decimal
-    small: bool
-    pooled: bool
-    scope_label: str
-    streak: int | None
-    evidence_trade_ids: tuple[int, ...]
-    focusable: bool
-
-
-@dataclass(frozen=True)
-class Side:
-    trades: int
-    sum_r: Decimal
-
-
-@dataclass(frozen=True)
-class ViolationRow:
-    label: str
-    trades: int
-    sum_r: Decimal
-    evidence_trade_ids: tuple[int, ...]
-
-
-@dataclass(frozen=True)
-class Discipline:
-    violations_count: int
-    violated_trades: int
-    violated_sum_r: Decimal
-    clean_trades: int
-    clean_sum_r: Decimal
-    top_violation: ViolationRow | None
-    by_type: tuple[ViolationRow, ...]
-
-
-@dataclass(frozen=True)
-class PlannedRr:
-    trades: int
-    avg_planned_rr: Decimal | None
-    avg_realized_r: Decimal | None
-
-
-@dataclass(frozen=True)
-class Execution:
-    winners_with_mfe: int
-    avg_mfe_r: Decimal | None
-    avg_realized_r: Decimal | None
-    mfe_left_r: Decimal
-    losers_full_sl: Side
-    losers_early: Side
-    planned_rr: PlannedRr
-
-
-@dataclass(frozen=True)
-class BiasDays:
-    days_with_bias: int
-    days_marked: int
-    days_correct: int
-    days_wrong: int
-    days_mixed: int
-
-
-@dataclass(frozen=True)
-class BiasBlock:
-    days: BiasDays
-    aligned: Side
-    counter: Side
-
-
-@dataclass(frozen=True)
-class PeriodRow:
-    label: str
-    trades: int
-    sum_r: Decimal
-    win_rate: Decimal | None
-    violations: int
-    violations_sum_r: Decimal
-
-
-@dataclass(frozen=True)
-class Streak:
-    label: str
-    periods: int
-
-
-@dataclass(frozen=True)
-class Trend:
-    periods: tuple[PeriodRow, ...]
-    streaks: tuple[Streak, ...]
-
-
-@dataclass(frozen=True)
-class FocusReview:
-    label: str
-    rule: str
-    metric: str
-    baseline_trades: int
-    baseline_sum_r: Decimal
-    measured_trades: int
-    measured_sum_r: Decimal
-    measured_trade_ids: tuple[int, ...]
-    verdict: Verdict
-
-
-@dataclass(frozen=True)
-class Totals:
-    trades: int
-    r_n: int
-    sum_r: Decimal
-    win_rate: Decimal | None
-    sum_pct: Decimal
-
-
-@dataclass(frozen=True)
-class Insights:
-    totals: Totals
-    findings: tuple[Finding, ...]
-    all_findings: tuple[Finding, ...]
-    discipline: Discipline
-    execution: Execution
-    bias: BiasBlock
-    trend: Trend
-    weeks: tuple[PeriodRow, ...] | None
-    previous_focus: FocusReview | None
-    data_warnings: tuple[str, ...] = field(default=())
+    breakeven_r: Decimal = WIN_R  # rules.yaml breakeven_r_threshold
 
 
 # --- dimensions ------------------------------------------------------------------------------
@@ -504,9 +376,11 @@ def _group_finding(dim: Dimension, key: Key, inp: InsightInput) -> Finding | Non
     impact = _impact(members, rest)
     if impact is None or abs(impact) < MIN_IMPACT:
         return None
-    n = len(members)
-    small = n < FULL_GROUP
     rs = _r_values(members)
+    n = len(rs)  # impact and confidence come from the trades that have R
+    if n < MIN_GROUP:
+        return None
+    small = n < FULL_GROUP
     label = dim.key_label(key, inp.labels)
     scope = POOLED_LABEL[inp.kind] if pool.pooled else PERIOD_LABEL[inp.kind]
     return Finding(
@@ -517,8 +391,8 @@ def _group_finding(dim: Dimension, key: Key, inp: InsightInput) -> Finding | Non
         dimension_label=dim.label,
         key_label=label,
         title=_title(dim, label, members, impact, scope),
-        trades=n,
-        r_n=len(rs),
+        trades=len(members),
+        r_n=n,
         win_rate=_win_rate(members),
         sum_r=sum(rs, ZERO),
         avg_r=_avg(rs),
@@ -549,11 +423,14 @@ def _dimension_findings(dim: Dimension, inp: InsightInput) -> list[Finding]:
 # --- other findings and blocks ---------------------------------------------------------------
 
 
-def _execution(trades: Sequence[InsightTrade]) -> Execution:
+def _execution(trades: Sequence[InsightTrade], breakeven_r: Decimal = WIN_R) -> Execution:
     winners = [t for t in trades if t.r is not None and _is_win(t)]
     with_mfe = [t for t in winners if t.mfe_r is not None]
-    left = sum((max(ZERO, t.mfe_r - t.r) for t in with_mfe if t.mfe_r and t.r), ZERO)
-    losers = [t for t in trades if t.r is not None and t.r <= -WIN_R]
+    left = sum(
+        (max(ZERO, t.mfe_r - t.r) for t in with_mfe if t.mfe_r is not None and t.r is not None),
+        ZERO,
+    )
+    losers = [t for t in trades if t.r is not None and t.r <= -breakeven_r]
     full = [t for t in losers if t.r is not None and t.r <= FULL_SL_R]
     early = [t for t in losers if t not in full]
     planned = [t for t in winners if t.planned_rr is not None]
@@ -712,7 +589,7 @@ def _trend_finding(inp: InsightInput, trend: Trend) -> Finding | None:
             f"за {len(past)} попередні періоди; різниця {_fmt(delta, True)}R"
         ),
         trades=current.trades,
-        r_n=current.trades,
+        r_n=len(_r_values(inp.current.trades)),
         win_rate=current.win_rate,
         sum_r=current.sum_r,
         avg_r=None,
@@ -723,7 +600,7 @@ def _trend_finding(inp: InsightInput, trend: Trend) -> Finding | None:
         pooled=False,
         scope_label=POOLED_LABEL[inp.kind],
         streak=None,
-        evidence_trade_ids=tuple(t.id for t in inp.current.trades),
+        evidence_trade_ids=(),  # a comparison of period sums, not of particular trades
         focusable=False,
     )
 
@@ -743,12 +620,17 @@ def group_totals(
 
 def measure_focus(focus: FocusDefinition, trades: Sequence[InsightTrade]) -> FocusReview:
     """The focus trades of the new period vs the baseline: sum R higher by more than 0.1R →
-    покращилось, lower → гірше, else без змін."""
+    покращилось, lower → гірше, else без змін; no trades of the group → без угод; an unknown
+    dimension → не виміряно (never a verdict on zero measured trades)."""
     dim = _BY_NAME.get(focus.dimension)
     own = [] if dim is None else _members(dim, focus.key, trades)
     measured = sum(_r_values(own), ZERO)
     verdict: Verdict = "без змін"
-    if measured > focus.baseline_sum_r + FOCUS_TOLERANCE:
+    if dim is None:
+        verdict = "не виміряно"  # the dimension was renamed or removed
+    elif not own:
+        verdict = "без угод"  # no trades of the group: not a measured improvement
+    elif measured > focus.baseline_sum_r + FOCUS_TOLERANCE:
         verdict = "покращилось"
     elif measured < focus.baseline_sum_r - FOCUS_TOLERANCE:
         verdict = "гірше"
@@ -785,7 +667,7 @@ def _dedupe(findings: Iterable[Finding]) -> list[Finding]:
 def _ranked(found: Iterable[Finding]) -> tuple[Finding, ...]:
     ordered = sorted(found, key=lambda f: (-f.score, -f.trades, f.dimension_label, f.key_label))
     unique = _dedupe(ordered)
-    return tuple(Finding(**{**f.__dict__, "id": f"f{i}"}) for i, f in enumerate(unique, start=1))
+    return tuple(replace(f, id=f"f{i}") for i, f in enumerate(unique, start=1))
 
 
 def _warnings(inp: InsightInput, totals: Totals, bias: BiasBlock) -> tuple[str, ...]:
@@ -802,7 +684,7 @@ def _warnings(inp: InsightInput, totals: Totals, bias: BiasBlock) -> tuple[str, 
 
 def build_insights(inp: InsightInput) -> Insights:
     trades = inp.current.trades
-    execution = _execution(trades)
+    execution = _execution(trades, inp.breakeven_r)
     trend = _trend(inp)
     found: list[Finding] = []
     for dim in DIMENSIONS:

@@ -1107,7 +1107,7 @@ Finding {
   evidence_trade_ids: int[], focusable: bool
 }
 FocusReview { rule, metric, baseline: { trades, sum_r }, measured: { trades, sum_r },
-              verdict: "покращилось" | "без змін" | "гірше" }   // measured by the backend
+              verdict: "покращилось" | "без змін" | "гірше" | "без угод" | "не виміряно" }   // measured by the backend
 ```
 Rules: groups with n < 3 never appear; n ≥ 5 full; 3–4 `small`. Confidence(n) = 0.3 for n 3–4, n/(n+3) for n ≥ 5. Dimensions: сесія, символ, POI, модель входу, контекст H1/H4 (в один бік / різні), таймфрейм FVG, день тижня, година, перезахід, емоція до входу, емоція після, причина виходу, порушення. Bias: a day counts once (its daily notes' marked entries: all right → правильний, all wrong → хибний, else змішаний).
 
@@ -1127,7 +1127,7 @@ Model output (pydantic `DigestReviewAnswer`):
   next_focus: { finding_id: str, rule: str, metric: str } | null,
   data_warnings: str[] ≤ 5 }
 ```
-Grounding check (backend, no retry): every number in the text fields must occur in the input (tolerance 0.05, sign-free); every evidence id must be an input evidence id; `discipline.violations_count` = the backend count; `last_focus_review.verdict` = the backend verdict (null when there was no focus); `next_focus.finding_id` must be a focusable input finding; no raw key in any text. Failure → stored with `status: "failed_grounding"`; the UI shows «Висновок не пройшов перевірку» and the deterministic findings.
+Grounding check (backend, no retry): every number in the text fields must occur in the input's numeric fields or backend texts (not trade ids or journal texts); a written sign must match, an unsigned number may quote either sign; a value followed by R or % may be rounded to the decimals written, a whole number without R/% (a count) must equal a whole input value; `#45` is a trade id, not a number; no currency amounts. Every evidence id must be an input evidence id; `discipline.violations_count` = the backend count, `discipline.r_cost` = `discipline.violated_sum_r` (sign included), `discipline.top_violation` contains the backend top violation label; `last_focus_review.verdict` = the backend verdict (null when there was no focus); `next_focus.finding_id` must be a focusable input finding; no raw key in any text. Failure → stored with `status: "failed_grounding"` (it keeps the `next_focus` of an earlier `ok` review, so the next period's focus measurement survives a failed refresh); the UI shows «Висновок не пройшов перевірку» and the deterministic findings.
 
 `DigestOut.ai_review`:
 ```
@@ -1135,4 +1135,4 @@ Grounding check (backend, no retry): every number in the text fields must occur 
   next_focus: { rule, metric, finding_id, definition: { dimension, key, label }, baseline: { trades, sum_r } } | null,
   model: string | null, created_at }
 ```
-Stored in `digests.ai_review` (JSONB, migration). `ai_summary` (old text) stays and is shown only while `ai_review` is null; `ai_summary_stale_at` also marks `ai_review` stale. The next period's insights measure `next_focus.definition` (trades matching it: count and sum R vs the baseline): sum R higher by > 0.1 → покращилось, lower by > 0.1 → гірше, else без змін.
+Stored in `digests.ai_review` (JSONB, migration). `ai_summary` (old text) stays and is shown only while `ai_review` is null; `ai_summary_stale_at` also marks `ai_review` stale. The next period's insights measure `next_focus.definition` (trades matching it: count and sum R vs the baseline): sum R higher by > 0.1 → покращилось, lower by > 0.1 → гірше, else без змін; no trades of the focus group → без угод; a dimension that no longer exists → не виміряно. The model input carries the journal texts of at most 20 cited trades (priority: ranked findings, violation types, last focus; 1200 chars per text); claims may cite any evidence id. The stale mark is cleared by a new review only when it predates the request (a recompute during the AI call keeps it). The old `POST /api/digests/{id}/ai-summary` stays for API compatibility but the UI no longer calls it (BACKLOG: remove).

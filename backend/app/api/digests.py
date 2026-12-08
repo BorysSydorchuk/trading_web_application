@@ -163,7 +163,8 @@ def create_ai_review(
 
     Order: 404 → 409 no_trades → 422 unknown model → 503 ai_not_configured → AI call
     (502 ai_error leaves the stored review unchanged). A grounding failure is stored as
-    ``failed_grounding`` (200), never retried.
+    ``failed_grounding`` (200), never retried; it keeps an earlier ``ok`` review's next focus.
+    The stale mark stays when the digest was recomputed during the call.
     """
     inp = review_service.review_input(db, digest_id)
     db.rollback()  # no transaction stays open during the (slow) AI call
@@ -182,4 +183,4 @@ def create_ai_review(
     except ExtractionFailed as exc:
         raise ai_call_error(exc, key_tracker) from None
     review = review_service.review_json(outcome, inp, now)
-    return service.store_ai_review(db, digest_id, review)
+    return service.store_ai_review(db, digest_id, review, started_at=now)

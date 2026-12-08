@@ -7,8 +7,6 @@ from __future__ import annotations
 from datetime import date, timedelta
 from decimal import Decimal
 
-import pytest
-
 from app.domain.digest_insights import (
     BiasMark,
     FocusDefinition,
@@ -22,6 +20,7 @@ from app.domain.digest_insights import (
     group_totals,
     measure_focus,
 )
+from app.domain.digest_insights_types import Finding, Insights
 
 D = Decimal
 MONDAY = date(2026, 11, 30)
@@ -102,7 +101,7 @@ def inp(trades: list[InsightTrade], **kw: object) -> InsightInput:
     return InsightInput(**base)  # type: ignore[arg-type]
 
 
-def find(insights, dimension_label: str, key_label: str):  # type: ignore[no-untyped-def]
+def find(insights: Insights, dimension_label: str, key_label: str) -> Finding | None:
     for f in insights.all_findings:
         if f.dimension_label == dimension_label and f.key_label == key_label:
             return f
@@ -312,9 +311,8 @@ def test_empty_period() -> None:
     assert result.discipline.violations_count == 0
 
 
-@pytest.mark.parametrize("count", [8])
-def test_top_findings_are_capped(count: int) -> None:
-    assert len(build_insights(inp(golden_week())).findings) <= count
+def test_top_findings_are_capped() -> None:
+    assert len(build_insights(inp(golden_week())).findings) <= 8
 
 
 def test_binary_mirror_of_a_small_side_is_not_a_finding() -> None:
@@ -351,3 +349,75 @@ def test_pooled_focus_baseline_is_the_current_period_only() -> None:
 def test_win_flag_overrides_r() -> None:
     trades = [trade("0.5", win=False) for _ in range(5)] + [trade("-1.0") for _ in range(5)]
     assert build_insights(inp(trades)).totals.win_rate == 0
+
+
+# --- review fixes 2026-12-08 ------------------------------------------------------------------
+
+NY_FOCUS = FocusDefinition(
+    dimension="session",
+    key="ny",
+    label="Сесія «Нью-Йорк»",
+    baseline_trades=6,
+    baseline_sum_r=D("-6.0"),
+    rule="Без входів у NY",
+    metric="угоди в NY і їхня сума R",
+)
+
+
+def test_focus_group_not_traded_is_not_an_improvement() -> None:
+    review = measure_focus(NY_FOCUS, [trade("1.0", session="london")])
+    assert (review.measured_trades, review.verdict) == (0, "без угод")
+
+
+def test_focus_on_an_unknown_dimension_is_not_measured() -> None:
+    gone = FocusDefinition(
+        dimension="renamed_field",
+        key="x",
+        label="l",
+        baseline_trades=3,
+        baseline_sum_r=D("-6.0"),
+        rule="r",
+        metric="m",
+    )
+    review = measure_focus(gone, [trade("-1.0", session="ny")])
+    assert (review.measured_trades, review.verdict) == (0, "не виміряно")
+
+
+def test_group_size_and_confidence_count_trades_with_r_only() -> None:
+    # 5 NY trades but only 1 with R: no finding built on one R value
+    trades = [trade("1.0", session="london") for _ in range(6)]
+    trades += [trade("-2.0", session="ny")] + [trade(None, session="ny") for _ in range(4)]
+    assert find(build_insights(inp(trades)), "Сесія", "Нью-Йорк") is None
+
+
+def test_group_with_some_missing_r_uses_r_count() -> None:
+    trades = [trade("1.0", session="london") for _ in range(6)]
+    trades += [trade("-1.0", session="ny") for _ in range(3)] + [trade(None, session="ny")]
+    ny = find(build_insights(inp(trades)), "Сесія", "Нью-Йорк")
+    assert ny is not None
+    assert (ny.trades, ny.r_n, ny.small) == (4, 3, True)
+    assert ny.score == (abs(ny.impact_r) * confidence(3)).quantize(D("0.01"))
+
+
+def test_trend_finding_cites_no_trades_and_counts_r() -> None:
+    past = tuple(
+        PeriodTrades(label=f"w{i}", trades=(trade("2.0", -7 * (3 - i)),)) for i in range(3)
+    )
+    current = [trade("-1.0") for _ in range(3)] + [trade(None)]
+    result = build_insights(inp(current, lookback=past))
+    trend = next(f for f in result.all_findings if f.kind == "trend")
+    assert trend.evidence_trade_ids == ()
+    assert (trend.trades, trend.r_n) == (4, 3)
+
+
+def test_breakeven_threshold_comes_from_the_input() -> None:
+    trades = [trade("-0.15"), trade("-1.0"), trade("1.0")]
+    default = build_insights(inp(trades)).execution
+    assert default.losers_early.trades == 1  # -0.15 is a loss under the 0.1 default
+    wide = build_insights(inp(trades, breakeven_r=D("0.2"))).execution
+    assert wide.losers_early.trades == 0  # breakeven under a 0.2 threshold
+
+
+def test_zero_r_winner_with_mfe_counts_left_r() -> None:
+    e = build_insights(inp([trade("0", mfe_r=D("1.0"), win=True)])).execution
+    assert e.mfe_left_r == D("1.0")

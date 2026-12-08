@@ -18,6 +18,7 @@ from app.config_files import ConfigError, get_journal_fields, get_rules
 from app.config_files.rules import RulesConfig
 from app.config_files.violations import get_violations
 from app.domain import digest_insights as di
+from app.domain import digest_insights_types as dit
 from app.errors import config_error
 from app.models import Trade
 from app.services import digest_insights as insights_service
@@ -25,7 +26,7 @@ from app.services.ai.digest_review import (
     JournalTexts,
     ReviewOutcome,
     build_payload,
-    evidence_ids,
+    journal_ids,
 )
 
 type Json = dict[str, Any]
@@ -35,7 +36,7 @@ type Json = dict[str, Any]
 class ReviewInput:
     payload: Json
     raw_keys: tuple[str, ...]
-    findings: dict[str, di.Finding]  # by id, for the next-focus definition
+    findings: dict[str, dit.Finding]  # by id, for the next-focus definition
     current: tuple[di.InsightTrade, ...]  # the period's trades, for the focus baseline
 
 
@@ -101,8 +102,9 @@ def review_input(db: Session, digest_id: int) -> ReviewInput:
     except ConfigError as exc:
         raise config_error(exc) from exc
     # journal texts of every trade the model may cite (findings, violation types, last focus)
-    citable = evidence_ids(data)  # the insights JSON has the same findings / discipline / focus
-    payload = build_payload(data, rules, _journals(db, citable))
+    # (capped: a trend or MFE finding may cite many trades; claims may still cite any of them)
+    citable = journal_ids(data)  # the insights JSON has the same findings / discipline / focus
+    payload = build_payload(data, rules, _journals(db, set(citable)))
     return ReviewInput(payload, keys, {f.id: f for f in ctx.insights.findings}, ctx.current)
 
 

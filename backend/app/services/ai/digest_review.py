@@ -24,7 +24,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from app.domain.extraction import InvalidAnswer
-from app.domain.money_text import redact_money_and_sizes
+from app.domain.money_text import has_money, redact_money_and_sizes
 from app.services.ai.client import ModelClient
 from app.services.ai.extraction import (
     CallSpec,
@@ -43,10 +43,13 @@ logger = logging.getLogger(__name__)
 PURPOSE = "digest_review"
 PROMPT_FILE = "digest_review.md"
 MAX_TEXT = 400
-MAX_JOURNAL_CHARS = 2000
+MAX_JOURNAL_CHARS = 1200
+# Journal texts sent at most (a trend or MFE finding may cite many trades): bounded prompt size.
+MAX_JOURNAL_TRADES = 20
 TRUNCATED = " […]"
 # A sign counts only at a word start, so ranges like 3-4 or 30.11–06.12 carry no sign.
-_NUMBER = re.compile(r"(?<![\w.,])([-+−]?)(\d+(?:[.,]\d+)?)")
+# «#45» is a trade id, not a number. A following R or % marks a rounded result value.
+_NUMBER = re.compile(r"(?<![\w.,#])([-+−]?)(\d+(?:[.,]\d+)?)(?:\s*([R%]))?")
 # Values never quoted as numbers: trade ids, finding ids, and the trader's own journal words.
 _NOT_NUMBERS = frozenset(
     {"id", "evidence_trade_ids", "measured_trade_ids", "mistakes", "lesson", "raw_text"}
@@ -76,7 +79,7 @@ class DisciplineAnswer(_Strict):
 class FocusReviewAnswer(_Strict):
     focus: str = Field(min_length=1, max_length=MAX_TEXT)
     measured_result: str = Field(min_length=1, max_length=MAX_TEXT)
-    verdict: Literal["покращилось", "без змін", "гірше"]
+    verdict: Literal["покращилось", "без змін", "гірше", "без угод", "не виміряно"]
 
 
 class NextFocusAnswer(_Strict):
@@ -135,7 +138,10 @@ REVIEW_SCHEMA: Json = _obj(
                 {
                     "focus": _STR,
                     "measured_result": _STR,
-                    "verdict": {"type": "string", "enum": ["покращилось", "без змін", "гірше"]},
+                    "verdict": {
+                        "type": "string",
+                        "enum": ["покращилось", "без змін", "гірше", "без угод", "не виміряно"],
+                    },
                 }
             )
         ),
@@ -213,16 +219,25 @@ def build_payload(
     }
 
 
-def evidence_ids(payload: Mapping[str, Any]) -> set[int]:
-    ids: set[int] = set()
+def _cited(payload: Mapping[str, Any]) -> Iterator[int]:
+    """Citable trade ids by priority: ranked findings, violation types, last focus."""
     for f in payload["findings"]:
-        ids.update(f["evidence_trade_ids"])
+        yield from f["evidence_trade_ids"]
     for row in payload["discipline"]["by_type"]:
-        ids.update(row["evidence_trade_ids"])
+        yield from row["evidence_trade_ids"]
     focus = payload.get("previous_focus")
     if focus:
-        ids.update(focus["measured_trade_ids"])
-    return ids
+        yield from focus["measured_trade_ids"]
+
+
+def evidence_ids(payload: Mapping[str, Any]) -> set[int]:
+    return set(_cited(payload))
+
+
+def journal_ids(payload: Mapping[str, Any], limit: int = MAX_JOURNAL_TRADES) -> list[int]:
+    """The trades whose journal texts go to the model: the first ``limit`` citable ids in
+    priority order (claims may still cite any id in ``evidence_ids``)."""
+    return list(dict.fromkeys(_cited(payload)))[:limit]
 
 
 # --- grounding -------------------------------------------------------------------------------
@@ -230,20 +245,22 @@ def evidence_ids(payload: Mapping[str, Any]) -> set[int]:
 
 @dataclass(frozen=True)
 class Written:
-    """A number as the model wrote it: its sign ("" = none) and value."""
+    """A number as the model wrote it: its sign ("" = none), value, and whether R or %
+    follows it (a result value, which may be rounded)."""
 
     sign: str
     value: Decimal
+    unit: bool = False
 
 
 def _numbers(text: str) -> list[Written]:
     out = []
-    for sign, digits in _NUMBER.findall(text):
+    for sign, digits, unit in _NUMBER.findall(text):
         try:
             value = Decimal(digits.replace(",", "."))
         except InvalidOperation:  # pragma: no cover - the pattern only matches numbers
             continue
-        out.append(Written("-" if sign in ("-", "−") else sign, value))
+        out.append(Written("-" if sign in ("-", "−") else sign, value, bool(unit)))
     return out
 
 
@@ -274,13 +291,15 @@ def allowed_numbers(payload: Any) -> set[Decimal]:
     return out
 
 
-def _close(written: Decimal, source: Decimal) -> bool:
-    """Rounding to the decimals written (1.5 for 1.54, 67 for 66.67); a whole number written
-    for a whole source (a count) must match exactly, so 3 never passes for 4."""
+def _close(written: Decimal, source: Decimal, unit: bool) -> bool:
+    """Rounding to the decimals written (1.5 for 1.54; 67% for 66.67, 2R for 1.80). A whole
+    number without R or % (a count: «4 угоди») must equal a whole source exactly, so neither
+    3 nor 3.50 passes for 4."""
     exponent = written.as_tuple().exponent
     decimals = -exponent if isinstance(exponent, int) and exponent < 0 else 0
-    if decimals == 0 and source == source.to_integral_value():
-        return written == source
+    whole_source = source == source.to_integral_value()
+    if decimals == 0 and (whole_source or not unit):
+        return whole_source and written == source
     return abs(written - source) <= Decimal(5) / (Decimal(10) ** (decimals + 1))
 
 
@@ -288,8 +307,8 @@ def _grounded(w: Written, allowed: set[Decimal]) -> bool:
     """A written sign must match (a loss is never quoted as a gain); a number without a sign
     may quote either («втратив 5R» for -5.00)."""
     if w.sign:
-        return any(_close(_signed(w), a) for a in allowed)
-    return any(_close(w.value, abs(a)) for a in allowed)
+        return any(_close(_signed(w), a, w.unit) for a in allowed)
+    return any(_close(w.value, abs(a), w.unit) for a in allowed)
 
 
 def _texts(answer: DigestReviewAnswer) -> list[str]:
@@ -330,10 +349,25 @@ def _evidence_problems(answer: DigestReviewAnswer, payload: Mapping[str, Any]) -
     return problems
 
 
-def _backend_problems(answer: DigestReviewAnswer, payload: Mapping[str, Any]) -> list[str]:
+def _discipline_problems(answer: DisciplineAnswer, discipline: Mapping[str, Any]) -> list[str]:
+    """The discipline strip shows these fields as backend values: they must be exactly them."""
     problems = []
-    if answer.discipline.violations_count != payload["discipline"]["violations_count"]:
+    if answer.violations_count != discipline["violations_count"]:
         problems.append("кількість порушень не збігається з розрахунком")
+    if answer.r_cost is not None:
+        cost = {Decimal(discipline["violated_sum_r"])}
+        written = _numbers(answer.r_cost)
+        if not written or not all((w.sign or not w.value) and _grounded(w, cost) for w in written):
+            problems.append("ціна порушень не збігається з розрахунком")
+    if answer.top_violation is not None:
+        top = discipline.get("top_violation")
+        if top is None or top["label"] not in answer.top_violation:
+            problems.append("головне порушення не збігається з розрахунком")
+    return problems
+
+
+def _backend_problems(answer: DigestReviewAnswer, payload: Mapping[str, Any]) -> list[str]:
+    problems = _discipline_problems(answer.discipline, payload["discipline"])
     focus = payload.get("previous_focus")
     review = answer.last_focus_review
     if focus is None and review is not None:
@@ -357,8 +391,10 @@ def grounding_problems(
     answer: DigestReviewAnswer, payload: Mapping[str, Any], raw_keys: Iterable[str]
 ) -> list[str]:
     texts = _texts(answer)
+    money = ["сума в грошах у тексті"] if any(has_money(t) for t in texts) else []
     return [
         *_number_problems(texts, payload),
+        *money,
         *_evidence_problems(answer, payload),
         *_backend_problems(answer, payload),
         *_raw_key_problems(texts, raw_keys),

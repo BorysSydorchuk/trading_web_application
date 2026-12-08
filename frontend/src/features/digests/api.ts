@@ -12,8 +12,8 @@ import type { Digest, DigestKind, DigestListItem, ReviewInput } from './types'
 
 /** Generating a snapshot reads the period and the norm window; allow more than the default 10 s. */
 const GENERATE_TIMEOUT_MS = 30_000
-/** One Claude call on the server (with its own timeout); leave room for the network. */
-const AI_REVIEW_TIMEOUT_MS = 60_000
+/** Up to two Claude calls on the server (one schema retry, 30 s budget each); leave room for the DB and network. */
+const AI_REVIEW_TIMEOUT_MS = 90_000
 
 export const digestKeys = {
   all: ['digests'] as const,

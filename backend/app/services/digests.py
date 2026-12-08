@@ -552,11 +552,30 @@ def ai_summary_input(db: Session, digest_id: int) -> SummaryInput:
     )
 
 
-def store_ai_review(db: Session, digest_id: int, review: dict[str, Any]) -> schemas.DigestOut:
-    """Save the structured AI review (owner 2026-12-07); clears the stale mark; 404 if deleted."""
+def store_ai_review(
+    db: Session, digest_id: int, review: dict[str, Any], started_at: datetime
+) -> schemas.DigestOut:
+    """Save the structured AI review (owner 2026-12-07); 404 if deleted meanwhile.
+
+    The stale mark is cleared only when it predates the request: a recompute during the
+    (slow) AI call means the review was written on old numbers. A review that failed the
+    grounding check keeps the stored next focus of an earlier ``ok`` review, so next
+    period's focus measurement is not lost by a failed refresh.
+    """
     digest = _get_or_404(db, digest_id)
+    stored = digest.ai_review
+    if (
+        review.get("status") != "ok"
+        and review.get("next_focus") is None
+        and isinstance(stored, dict)
+        and stored.get("status") == "ok"
+        and stored.get("next_focus") is not None
+    ):
+        review = {**review, "next_focus": stored["next_focus"]}
     digest.ai_review = review
-    digest.ai_summary_stale_at = None
+    stale = digest.ai_summary_stale_at
+    if stale is None or stale <= started_at:
+        digest.ai_summary_stale_at = None
     db.commit()
     return _out(db, digest)
 

@@ -37,6 +37,8 @@ const VERDICT_TONE: Record<FocusVerdict, Tone> = {
   покращилось: 'profit',
   гірше: 'loss',
   'без змін': 'neutral',
+  'без угод': 'neutral',
+  'не виміряно': 'neutral',
 }
 
 /** Backend-measured focus verdict: better = profit tone, worse = loss tone, unchanged = neutral. */

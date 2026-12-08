@@ -33,7 +33,8 @@ export interface Finding {
 }
 
 /** Measured by the backend; the AI only repeats it. */
-export type FocusVerdict = 'покращилось' | 'без змін' | 'гірше'
+/** «без угод»: the focus group was not traded; «не виміряно»: its dimension no longer exists. */
+export type FocusVerdict = 'покращилось' | 'без змін' | 'гірше' | 'без угод' | 'не виміряно'
 
 export interface TradesSumR {
   trades: number

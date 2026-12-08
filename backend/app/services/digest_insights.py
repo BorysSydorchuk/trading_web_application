@@ -22,6 +22,7 @@ from sqlalchemy.orm import Session, selectinload
 from app.config_files import ConfigError, get_journal_fields, get_rules
 from app.config_files.violations import get_violations
 from app.domain import digest_insights as di
+from app.domain import digest_insights_types as dit
 from app.domain.money_text import strip_sizes
 from app.errors import ApiError, config_error
 from app.models import Account, BiasEntry, BiasNote, Digest, Trade
@@ -58,7 +59,7 @@ class InsightContext:
     digest: Digest
     scope_label: str
     period_label: str
-    insights: di.Insights
+    insights: dit.Insights
     current: tuple[di.InsightTrade, ...]  # strategy trades of the period
     with_excluded_trades: int
     with_excluded_pct: Decimal
@@ -285,6 +286,7 @@ def build_context(db: Session, digest_id: int, account_id: int | None) -> Insigh
             labels=labels,
             # the focus belongs to the review written on all accounts: measured there only
             previous_focus=previous_focus(db, digest) if account_id is None else None,
+            breakeven_r=breakeven_r,
         )
     )
     all_current = [*current, *_between(excluded, start, end)]
@@ -309,7 +311,7 @@ def num(value: Decimal | None) -> str | None:
     return None if value is None else f"{value.quantize(TWO):.2f}"
 
 
-def finding_json(f: di.Finding) -> Json:
+def finding_json(f: dit.Finding) -> Json:
     return {
         "id": f.id,
         "kind": f.kind,
@@ -333,11 +335,11 @@ def finding_json(f: di.Finding) -> Json:
     }
 
 
-def _side(side: di.Side) -> Json:
+def _side(side: dit.Side) -> Json:
     return {"trades": side.trades, "sum_r": num(side.sum_r)}
 
 
-def _row(row: di.PeriodRow) -> Json:
+def _row(row: dit.PeriodRow) -> Json:
     return {
         "label": row.label,
         "trades": row.trades,
@@ -348,7 +350,7 @@ def _row(row: di.PeriodRow) -> Json:
     }
 
 
-def _violation(row: di.ViolationRow) -> Json:
+def _violation(row: dit.ViolationRow) -> Json:
     return {
         "label": row.label,
         "trades": row.trades,
@@ -357,7 +359,7 @@ def _violation(row: di.ViolationRow) -> Json:
     }
 
 
-def _discipline(d: di.Discipline) -> Json:
+def _discipline(d: dit.Discipline) -> Json:
     return {
         "violations_count": d.violations_count,
         "violated_trades": d.violated_trades,
@@ -369,7 +371,7 @@ def _discipline(d: di.Discipline) -> Json:
     }
 
 
-def _execution(e: di.Execution) -> Json:
+def _execution(e: dit.Execution) -> Json:
     return {
         "winners_with_mfe": e.winners_with_mfe,
         "avg_mfe_r": num(e.avg_mfe_r),
@@ -385,7 +387,7 @@ def _execution(e: di.Execution) -> Json:
     }
 
 
-def focus_review_json(f: di.FocusReview | None) -> Json | None:
+def focus_review_json(f: dit.FocusReview | None) -> Json | None:
     if f is None:
         return None
     return {
