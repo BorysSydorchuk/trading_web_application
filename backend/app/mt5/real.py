@@ -10,6 +10,10 @@
   calls fail fast, and nothing (not even ``connect``/``shutdown``) enters the module again
   while the timed-out thread is still inside it.
 - Reads are retried once on transient IPC errors (safe: they don't change anything).
+- A read about one ticket / position names it in the call label, so its error and log line
+  say which one failed, e.g. ``history_orders_get(ticket=123) failed: ... (MT5 -2)``.
+- ``reset_connection`` (terminal watchdog, after it stopped a hung terminal) drops the
+  connection state, waiting a bounded time for a timed-out call to return.
 - The password is passed to ``initialize`` only, never logged, and masked in every message.
 """
 
@@ -20,7 +24,9 @@ import logging
 import threading
 import time
 from collections.abc import Callable, Iterable
+from dataclasses import dataclass
 from decimal import Decimal
+from pathlib import Path
 from typing import Any, Protocol, cast
 
 from pydantic import SecretStr
@@ -64,6 +70,8 @@ SHUTDOWN_TIMEOUT_S = 5.0
 RETRY_DELAY_S = 0.5
 # Extra wall-clock time on top of initialize's own timeout (terminal start-up).
 CONNECT_GRACE_S = 15.0
+# reset_connection: how long a timed-out call may take to return once its terminal stopped.
+RESET_JOIN_S = 10.0
 
 ALLOWED_FUNCTIONS = frozenset(
     {
@@ -127,6 +135,14 @@ class Mt5Module(Protocol):
     def ORDER_TYPE_BUY(self) -> int: ...  # noqa: N802 - MetaTrader5 module constant
     @property
     def ORDER_TYPE_SELL(self) -> int: ...  # noqa: N802 - MetaTrader5 module constant
+
+
+@dataclass(frozen=True)
+class HungCall:
+    """A module call still running after its timeout: its terminal (None: unknown) and label."""
+
+    exe: Path | None
+    what: str
 
 
 def load_module() -> Mt5Module:
@@ -271,6 +287,13 @@ class RealMt5Source:
         self._broken: Mt5Error | None = None
         # Thread of the last module call; after a timeout it may still be inside the module.
         self._thread: threading.Thread | None = None
+        self._thread_what = ""  # label of that call, for the hung-call message
+        self._exe: Path | None = None  # terminal of the current connection
+        # Terminal of the tracked thread's call. The hung-call guard is source-wide, so the
+        # watchdog must know which terminal hangs before it blames the account whose
+        # connect was refused; ``_refused_by`` keeps that answer after the thread ended.
+        self._thread_exe: Path | None = None
+        self._refused_by: HungCall | None = None
 
     # -- plumbing ---------------------------------------------------------------
 
@@ -282,9 +305,10 @@ class RealMt5Source:
     def _ensure_idle(self) -> None:
         """Never enter the module while a timed-out call is still running inside it."""
         if self._thread is not None and self._thread.is_alive():
+            self._refused_by = HungCall(self._thread_exe, self._thread_what)
             raise Mt5Error(
                 Mt5ErrorCode.TIMEOUT,
-                "previous MT5 call still running; restart the terminal/worker",
+                f"previous MT5 call {self._thread_what} still running; restart the terminal/worker",
             )
 
     def _run[T](self, what: str, fn: Callable[[], T], timeout_s: float) -> T:
@@ -304,6 +328,8 @@ class RealMt5Source:
 
         thread = threading.Thread(target=target, name=f"mt5-{what}", daemon=True)
         self._thread = thread
+        self._thread_what = what
+        self._thread_exe = self._exe
         thread.start()
         if not done.wait(timeout_s):
             raise Mt5Error(
@@ -393,8 +419,10 @@ class RealMt5Source:
         # A timed-out call still inside the module: refuse, keep the broken state.
         self._ensure_idle()
         self._broken = None
+        self._refused_by = None
+        self._exe = exe
         logger.info("MT5 connect: %s login=%s server=%s", exe, login, server)
-        before = self._windows.snapshot(exe) if self._windows is not None else set()
+        before = self._windows.snapshot(exe) if self._windows is not None else None
 
         def init() -> bool:
             return bool(
@@ -430,6 +458,64 @@ class RealMt5Source:
             ) from None
         logger.info("MT5 connected: login=%s server=%s", info.login, info.server)
         return info
+
+    def reset_connection(self, join_timeout_s: float = RESET_JOIN_S, abandon: bool = True) -> bool:
+        """Forget the connection after the watchdog stopped the terminal; never raises.
+        Returns False when a call is still tracked (not reset: the guard keeps blocking).
+
+        A timed-out call usually returns once its terminal is gone: wait up to
+        ``join_timeout_s`` for it, then shut the IPC link down. A call that still does not
+        return is abandoned (logged), so the hung-call guard no longer blocks ``connect`` -
+        unless ``abandon`` is False (dead reset: no process was seen, but the list may be
+        wrong), then nothing is reset and the guard keeps blocking. A shutdown that itself
+        hangs stays tracked the same way.
+        """
+        thread = self._thread
+        if thread is not None and thread.is_alive():
+            thread.join(join_timeout_s)
+        if thread is not None and thread.is_alive() and not abandon:
+            logger.warning(
+                "MT5 call %s (terminal %s) still running; connection not reset",
+                self._thread_what,
+                self._thread_exe,
+            )
+            return False
+        if thread is not None and thread.is_alive():
+            # MetaTrader5 is not reentrant: the next connect may enter the module while this
+            # thread is still inside it. Accepted only after its terminal was stopped.
+            logger.warning(
+                "MT5 call %s (terminal %s) still running after the terminal stopped; abandoning it",
+                self._thread_what,
+                self._thread_exe,
+            )
+        else:
+            self.shutdown()
+            after = self._thread
+            if after is not None and after is not thread and after.is_alive():
+                logger.warning(
+                    "MT5 shutdown (terminal %s) still running after the reset; connect stays "
+                    "blocked until it returns",
+                    self._thread_exe,
+                )
+                self._refused_by = None
+                self._broken = None
+                self._connected = False
+                return False
+        self._thread = None
+        self._thread_what = ""
+        self._thread_exe = None
+        self._refused_by = None
+        self._broken = None
+        self._connected = False
+        return True
+
+    def hung_call(self) -> HungCall | None:
+        """The module call still running after its timeout (any tracked call, shutdown
+        included), else the one that last refused a call; None when nothing hangs."""
+        thread = self._thread
+        if thread is not None and thread.is_alive():
+            return HungCall(self._thread_exe, self._thread_what)
+        return self._refused_by
 
     def shutdown(self) -> None:
         if self._module is None:
@@ -502,7 +588,9 @@ class RealMt5Source:
     def deals_for_position(self, position_id: int) -> list[RawDeal]:
         mt5 = self._mt5()
         objs = self._read(
-            "history_deals_get", lambda: mt5.history_deals_get(position=position_id), empty_ok=True
+            f"history_deals_get(position={position_id})",
+            lambda: mt5.history_deals_get(position=position_id),
+            empty_ok=True,
         )
         deals = [deal_from_mt5(o) for o in objs or ()]
         deals.sort(key=lambda d: (d.time, d.ticket))
@@ -548,7 +636,9 @@ class RealMt5Source:
     def opening_order(self, order_ticket: int) -> RawOrder | None:
         mt5 = self._mt5()
         objs = self._read(
-            "history_orders_get", lambda: mt5.history_orders_get(ticket=order_ticket), empty_ok=True
+            f"history_orders_get(ticket={order_ticket})",
+            lambda: mt5.history_orders_get(ticket=order_ticket),
+            empty_ok=True,
         )
         return order_from_mt5(objs[0]) if objs else None
 

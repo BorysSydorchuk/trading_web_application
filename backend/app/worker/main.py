@@ -56,6 +56,7 @@ from app.services.ai.warmup import (
 from app.services.journal_requirements import sync_requirements
 from app.services.open_positions_snapshot import snapshot_path
 from app.services.risk_base import recompute_all
+from app.services.sl_pending import SlPendingStore
 from app.services.starting_balance_suggestion import suggestions_path
 from app.services.transcriber import WhisperOptions, WhisperTranscriber
 from app.system.terminals import terminal_windows
@@ -77,10 +78,12 @@ from app.worker.sync_job import (
     SYNC_JOB_ID,
     SYNC_JOB_INTERVAL_S,
     make_source,
+    make_watchdog,
     mark_interrupted_runs,
     reapply_symbol_map,
     run_sync_cycle,
 )
+from app.worker.terminal_watchdog import Watchdog
 from app.worker.transcription_job import (
     TRANSCRIPTION_JOB_ID,
     TRANSCRIPTION_JOB_INTERVAL_S,
@@ -158,12 +161,16 @@ def default_mt5(settings: Settings) -> SharedMt5:
     return SharedMt5(factory)
 
 
-def default_sync_job(mt5: SharedMt5, data_dir: Path) -> Callable[[], None]:
+def default_sync_job(
+    mt5: SharedMt5, data_dir: Path, watchdog: Watchdog | None = None
+) -> Callable[[], None]:
     """Sync under the shared MT5 lock, DB sessions per account; each synced account's open
     positions go to DATA_DIR/open_positions.json (M8-10b), first deposits of accounts not yet
-    checked to DATA_DIR/starting_balance_suggestions.json."""
+    checked to DATA_DIR/starting_balance_suggestions.json, failed SL lookups to
+    DATA_DIR/sl_lookup_pending.json; ``watchdog`` sees every attempt (2026-12-08)."""
     snapshot = snapshot_path(data_dir)
     suggestions = suggestions_path(data_dir)
+    sl_pending = SlPendingStore(data_dir)
 
     def job() -> None:
         run_sync_cycle(
@@ -172,6 +179,8 @@ def default_sync_job(mt5: SharedMt5, data_dir: Path) -> Callable[[], None]:
             lock=mt5.lock,
             snapshot_path=snapshot,
             suggestions_path=suggestions,
+            sl_pending=sl_pending,
+            watchdog=watchdog,
         )
 
     return job
@@ -272,7 +281,10 @@ def build_scheduler(
         replace_existing=True,
     )
     scheduler.add_job(
-        _safe(SYNC_JOB_ID, sync_job or default_sync_job(shared, settings.data_dir)),
+        _safe(
+            SYNC_JOB_ID,
+            sync_job or default_sync_job(shared, settings.data_dir, make_watchdog(settings)),
+        ),
         trigger=IntervalTrigger(seconds=SYNC_JOB_INTERVAL_S, timezone=UTC),
         id=SYNC_JOB_ID,
         name=SYNC_JOB_ID,

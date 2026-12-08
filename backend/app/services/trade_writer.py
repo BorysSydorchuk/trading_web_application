@@ -62,6 +62,9 @@ class TradeBatch:
     orders: Mapping[int, OrderStops] = field(default_factory=dict)
     specs: Mapping[str, RawSymbolSpec] = field(default_factory=dict)
     fx_loss: Mapping[str, Decimal | None] = field(default_factory=dict)
+    # Positions whose opening order could not be read this time (MT5 sl_lookup_pending): a
+    # stored order SL is kept, never replaced by a deal/position fallback.
+    keep_order_sl: frozenset[int] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -96,9 +99,13 @@ def _first_seen_sl(
     return seen
 
 
-def _initial_sl(built: BuiltTrade, current: Trade | None) -> tuple[Decimal | None, str | None]:
-    """User-entered SL is never overwritten; a known SL is never cleared."""
-    if current is not None and current.initial_sl_source == InitialSlSource.USER.value:
+def _initial_sl(
+    built: BuiltTrade, current: Trade | None, *, order_unread: bool = False
+) -> tuple[Decimal | None, str | None]:
+    """User-entered SL is never overwritten; a known SL is never cleared; an order SL stays
+    while its order could not be read (``order_unread``)."""
+    kept = {InitialSlSource.USER.value} | ({InitialSlSource.ORDER.value} if order_unread else set())
+    if current is not None and current.initial_sl_source in kept:
         return current.initial_sl, current.initial_sl_source
     if built.initial_sl is not None and built.initial_sl_source is not None:
         return built.initial_sl, built.initial_sl_source.value
@@ -119,6 +126,7 @@ def trade_values(
     symbol: str | None = None,
     account_currency: str | None = None,
     fx_loss_per_tick: Decimal | None = None,
+    order_unread: bool = False,
 ) -> dict[str, Any]:
     """Auto (platform-derived and computed) columns of a trade. Journal fields are not included.
 
@@ -129,7 +137,7 @@ def trade_values(
     ``account_size`` (accounts.reference_balance, M5-10; None -> both None);
     ``balance`` only feeds ``balance_at_open`` (information).
     """
-    initial_sl, sl_source = _initial_sl(built, current)
+    initial_sl, sl_source = _initial_sl(built, current, order_unread=order_unread)
     balance_open = metrics.balance_at_open(balance, built.open_time, deals)
     # Same rule as a user-entered SL (app.services.fx_values, M5-09).
     per_tick = (
@@ -282,6 +290,7 @@ def write_trades(
             account_currency=batch.currency,
             fx_loss_per_tick=batch.fx_loss.get(built.symbol),
             account_size=account.reference_balance,
+            order_unread=built.position_id in batch.keep_order_sl,
         )
         if current is None:
             current = Trade(account_id=account.id, position_id=built.position_id, **values)

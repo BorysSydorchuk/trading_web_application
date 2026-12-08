@@ -5,7 +5,16 @@ import { uk } from '@/i18n/uk'
 import { formatDateTimeBrussels, formatRecentBrussels } from '@/lib/time'
 import { cn } from '@/lib/utils'
 import type { AccountPlatform } from '@/features/accounts/types'
-import { knownSyncState, useSyncPlatforms, useSyncStatus, type SyncState, type SyncStatusRow } from './api'
+import {
+  knownSyncState,
+  RESTART_DETAILS_MS,
+  RESTART_REASONS,
+  RESTART_SHOWN_MS,
+  useSyncPlatforms,
+  useSyncStatus,
+  type SyncState,
+  type SyncStatusRow,
+} from './api'
 import { syncErrorText } from './errors'
 
 const s = uk.sync
@@ -68,6 +77,22 @@ function shortText(row: SyncStatusRow, nowMs: number, platform: AccountPlatform 
   }
 }
 
+/** The watchdog relaunched this account's terminal in the last 30 minutes. */
+function recentlyRestarted(row: SyncStatusRow, nowMs: number): boolean {
+  const at = row.terminal_restarted_at
+  const reason = row.terminal_restart_reason
+  if (!at || !reason || !(RESTART_REASONS as readonly string[]).includes(reason)) return false
+  const then = Date.parse(at)
+  return !Number.isNaN(then) && nowMs - then <= RESTART_SHOWN_MS
+}
+
+/** The latest watchdog event is recent enough for the details panel (24 h). */
+function recentRestartEvent(row: SyncStatusRow, nowMs: number): boolean {
+  if (!row.terminal_restarted_at || !row.terminal_restart_reason) return false
+  const then = Date.parse(row.terminal_restarted_at)
+  return !Number.isNaN(then) && nowMs - then <= RESTART_DETAILS_MS
+}
+
 function stateLabel(state: string): string {
   const known = knownSyncState(state)
   return known ? s.states[known] : state
@@ -126,7 +151,8 @@ interface SyncChipProps {
 }
 
 function SyncChip({ row, nowMs, platform }: SyncChipProps) {
-  const text = shortText(row, nowMs, platform)
+  const base = shortText(row, nowMs, platform)
+  const text = recentlyRestarted(row, nowMs) ? `${base} · ${s.terminalRestarted}` : base
   const platformLabel = platform ? uk.accounts.platform[platform] : null
   const state = knownSyncState(row.state)
   return (
@@ -150,17 +176,30 @@ function SyncChip({ row, nowMs, platform }: SyncChipProps) {
         </button>
       </PopoverTrigger>
       <PopoverContent side="top" align="start" className="w-80 text-xs">
-        <SyncDetails row={row} platform={platform} />
+        <SyncDetails row={row} platform={platform} nowMs={nowMs} />
       </PopoverContent>
     </Popover>
   )
 }
 
-function SyncDetails({ row, platform }: { row: SyncStatusRow; platform: AccountPlatform | undefined }) {
+function SyncDetails({
+  row,
+  platform,
+  nowMs,
+}: {
+  row: SyncStatusRow
+  platform: AccountPlatform | undefined
+  nowMs: number
+}) {
   const d = s.details
+  const restartEvent = recentRestartEvent(row, nowMs)
   const state = knownSyncState(row.state)
   // Warning (sync worked, something needs attention) is amber; any error kept on the row is red.
-  const isWarning = state === 'warning' || row.error_code === 'positions_skipped' || row.error_code === 'terminal_loading'
+  const isWarning =
+    state === 'warning' ||
+    row.error_code === 'positions_skipped' ||
+    row.error_code === 'sl_lookup_pending' ||
+    row.error_code === 'terminal_loading'
   const hasProblem = row.error_code !== null || row.error_message !== null
   const problemText =
     row.error_code === null && isWarning ? s.states.warning : syncErrorText(row.error_code, platform)
@@ -191,7 +230,17 @@ function SyncDetails({ row, platform }: { row: SyncStatusRow; platform: AccountP
         <DetailRow label={d.openPositions}>
           <span className="num">{row.open_positions ?? uk.common.empty}</span>
         </DetailRow>
+        {restartEvent && row.terminal_restarted_at && (
+          <DetailRow label={d.terminalRestart}>
+            <TimeValue value={row.terminal_restarted_at} />
+          </DetailRow>
+        )}
       </dl>
+      {restartEvent && row.terminal_restart_reason && (
+        <p className="text-warning">
+          {s.terminalRestartReason[row.terminal_restart_reason] ?? s.terminalRestarted}
+        </p>
+      )}
       {hasProblem && (
         <div
           className={cn(

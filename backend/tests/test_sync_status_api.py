@@ -118,6 +118,8 @@ def test_never(client: TestClient, session: Session) -> None:
         "error_message": None,
         "server_offset_hours": 2,
         "open_positions": 0,
+        "terminal_restarted_at": None,
+        "terminal_restart_reason": None,
     }
 
 
