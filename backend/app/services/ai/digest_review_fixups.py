@@ -119,16 +119,15 @@ def _fix_claims(
         if not _usable(claim):
             fixups.append(f"{name}[{index}]: dropped (no evidence ids or no text)")
             continue
-        outside = _outside_evidence(claim, ids)
+        fixed = _fix_claim(claim, f"{name}[{index}]", fixups) if isinstance(claim, dict) else claim
+        outside = _outside_evidence(fixed, ids)  # after the evidence list was cut to its max
         if outside:
             cites = ", ".join(f"#{n}" for n in outside)
             fixups.append(
                 f"{name}[{index}]: dropped (cites {cites} outside its evidence_trade_ids)"
             )
             continue
-        kept.append(
-            _fix_claim(claim, f"{name}[{index}]", fixups) if isinstance(claim, dict) else claim
-        )
+        kept.append(fixed)
     limit = MAX_CLAIMS[name]
     if len(kept) > limit:
         rank = _finding_rank(payload)

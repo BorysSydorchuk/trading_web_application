@@ -55,7 +55,15 @@ TRUNCATED = " […]"
 _NUMBER = re.compile(r"(?<![\w.,#])([-+−]?)(\d+(?:[.,]\d+)?)(?:\s*([R%]))?")
 # Values never quoted as numbers: trade ids, finding ids, and the trader's own journal words.
 _NOT_NUMBERS = frozenset(
-    {"id", "evidence_trade_ids", "measured_trade_ids", "mistakes", "lesson", "raw_text"}
+    {
+        "id",
+        "evidence_trade_ids",
+        "measured_trade_ids",
+        "mfe_trade_ids",
+        "mistakes",
+        "lesson",
+        "raw_text",
+    }
 )
 type Json = dict[str, Any]
 

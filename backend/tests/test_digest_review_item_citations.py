@@ -16,7 +16,7 @@ import pytest
 
 from app.domain.extraction import InvalidAnswer
 from app.services.ai.digest_review import grounding_problems, parse_answer
-from app.services.ai.trade_refs import cited_trade_ids
+from app.services.ai.trade_refs import cited_trade_ids, evidence_ids
 
 FIXTURES = Path(__file__).parent / "fixtures" / "digest_review_2026_12_09"
 
@@ -66,3 +66,24 @@ def test_dropping_every_cost_and_worked_item_is_a_hard_failure() -> None:
         item["evidence_trade_ids"] = [i for i in item["evidence_trade_ids"] if i != 22]
     with pytest.raises(InvalidAnswer):
         parse_answer(answer, payload)
+
+
+def _with_execution_ids(payload: dict[str, Any]) -> dict[str, Any]:
+    execution = {
+        **payload["execution"],
+        "mfe_trade_ids": [22, 777],
+        "losers_full_sl": {**payload["execution"]["losers_full_sl"], "evidence_trade_ids": [888]},
+    }
+    return {**payload, "execution": execution}
+
+
+def test_execution_ids_are_citable_but_never_numbers() -> None:
+    payload = _with_execution_ids(_load("payload.json"))
+    assert {22, 777, 888} <= evidence_ids(payload)
+    answer = _load("call3_answer.json")
+    answer["emotions"] = []
+    answer["headline"] += " Ще +777R."
+    parsed = parse_answer(answer, payload)
+    assert grounding_problems(parsed.answer, payload, _load("raw_keys.json")) == [
+        "число не з вхідних даних: +777"
+    ]

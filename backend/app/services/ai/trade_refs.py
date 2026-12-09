@@ -17,18 +17,18 @@ _HASH_ID = re.compile(r"(?<![\w#])#(\d+)")
 
 
 def cited(payload: Mapping[str, Any]) -> Iterator[int]:
-    """Citable trade ids by priority: ranked findings, violation types, execution, last focus."""
+    """Citable trade ids by priority: ranked findings, violation types, last focus, execution."""
     for f in payload.get("findings", ()):
         yield from f["evidence_trade_ids"]
     for row in (payload.get("discipline") or {}).get("by_type", ()):
         yield from row["evidence_trade_ids"]
-    execution = payload.get("execution") or {}
-    yield from execution.get("mfe_trade_ids", ())
-    for side in ("losers_full_sl", "losers_early"):
-        yield from (execution.get(side) or {}).get("evidence_trade_ids", ())
     focus = payload.get("previous_focus")
     if focus:
         yield from focus["measured_trade_ids"]
+    execution = payload.get("execution") or {}
+    for side in ("losers_full_sl", "losers_early"):
+        yield from (execution.get(side) or {}).get("evidence_trade_ids", ())
+    yield from execution.get("mfe_trade_ids", ())
 
 
 def evidence_ids(payload: Mapping[str, Any]) -> set[int]:
@@ -49,5 +49,4 @@ def mark_trade_ids(text: str, ids: set[int]) -> str:
 
 def cited_trade_ids(text: str, ids: set[int]) -> set[int]:
     """The trades ``text`` cites: every «#N», plus «угода N» / «…» (N) when N is in ``ids``."""
-    found = {int(n) for n in _HASH_ID.findall(mark_trade_ids(text, ids))}
-    return {n for n in found if n in ids or f"#{n}" in text}
+    return {int(n) for n in _HASH_ID.findall(mark_trade_ids(text, ids))}
