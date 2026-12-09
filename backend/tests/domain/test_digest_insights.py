@@ -571,3 +571,45 @@ def test_complement_rule_stays_within_one_dimension() -> None:
     result = build_insights(inp(week))
     assert find(result, "Сесія", "Лондон") is not None
     assert find(result, "Емоція до входу", "Помста") is not None
+
+
+# --- owner review 2026-12-09 (call 3/6): execution ids, discipline over the lookback ---------
+
+
+def test_execution_blocks_carry_their_trade_ids() -> None:
+    trades = [
+        trade("2.0", mfe_r=D("3.0")),
+        trade("1.0", mfe_r=D("2.5")),
+        trade("1.0"),
+        trade("-1.0"),
+        trade("-0.5"),
+    ]
+    e = build_insights(inp(trades)).execution
+    assert e.mfe_trade_ids == (trades[0].id, trades[1].id)
+    assert e.losers_full_sl.trade_ids == (trades[3].id,)
+    assert e.losers_early.trade_ids == (trades[4].id,)
+
+
+def test_weekly_discipline_has_the_four_week_violated_sum() -> None:
+    week = [
+        trade("2.0", violations=("entry_session",)),
+        trade("1.0"),
+    ]
+    past = tuple(
+        PeriodTrades(
+            label=f"w{i}",
+            trades=(trade("-1.5", -7 * (i + 1), violations=("entry_session",)), trade("1.0", -7)),
+        )
+        for i in range(3)
+    )
+    d = build_insights(inp(week, lookback=past)).discipline
+    assert (d.violated_trades, d.violated_sum_r) == (1, D("2.0"))
+    assert d.lookback_violated is not None
+    assert (d.lookback_violated.trades, d.lookback_violated.sum_r) == (4, D("-2.5"))
+
+
+def test_monthly_discipline_has_no_lookback_value() -> None:
+    d = build_insights(
+        inp([trade("1.0", violations=("entry_session",))], kind="monthly")
+    ).discipline
+    assert d.lookback_violated is None

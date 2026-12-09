@@ -4,12 +4,22 @@ import { Pill } from '@/components/studio/Pill'
 import { uk } from '@/i18n/uk'
 import { cn } from '@/lib/utils'
 import { RText, TradeChips, VerdictPill } from './ReviewBits'
-import type { DigestReviewAnswer, ReviewItem } from './reviewTypes'
+import type { AiReview, DigestReviewAnswer, ReviewItem } from './reviewTypes'
 import type { DigestKind } from './types'
 
 const t = uk.digests.ai
 
-export function ReviewAnswerView({ answer, kind }: { answer: DigestReviewAnswer; kind: DigestKind }) {
+type DisciplineSumR = AiReview['discipline_sum_r']
+
+export function ReviewAnswerView({
+  answer,
+  kind,
+  disciplineSumR,
+}: {
+  answer: DigestReviewAnswer
+  kind: DigestKind
+  disciplineSumR?: DisciplineSumR
+}) {
   return (
     <div className="flex flex-col gap-4">
       <p className="m-0 max-w-prose text-base leading-snug font-semibold text-ink">{answer.headline}</p>
@@ -17,7 +27,7 @@ export function ReviewAnswerView({ answer, kind }: { answer: DigestReviewAnswer;
         <ItemsCard id="digest-ai-worked" title={t.worked} items={answer.worked} />
         <ItemsCard id="digest-ai-cost" title={t.costMe} items={answer.cost_me} />
       </div>
-      <DisciplineStrip discipline={answer.discipline} />
+      <DisciplineStrip discipline={answer.discipline} sumR={disciplineSumR} kind={kind} />
       {answer.emotions.length > 0 && <ItemsCard id="digest-ai-emotions" title={t.emotions} items={answer.emotions} />}
       <FocusCard answer={answer} kind={kind} />
       <WarningLines lines={answer.data_warnings} />
@@ -60,7 +70,15 @@ function ReviewItemRow({ item }: { item: ReviewItem }) {
   )
 }
 
-function DisciplineStrip({ discipline }: { discipline: DigestReviewAnswer['discipline'] }) {
+function DisciplineStrip({
+  discipline,
+  sumR,
+  kind,
+}: {
+  discipline: DigestReviewAnswer['discipline']
+  sumR?: DisciplineSumR
+  kind: DigestKind
+}) {
   return (
     <section
       aria-label={t.discipline}
@@ -70,10 +88,25 @@ function DisciplineStrip({ discipline }: { discipline: DigestReviewAnswer['disci
       <StripValue label={t.violations}>
         <span className="num font-semibold text-ink">{discipline.violations_count}</span>
       </StripValue>
-      {discipline.r_cost !== null && (
+      {sumR ? (
         <StripValue label={t.rCost}>
-          <RText value={discipline.r_cost} className="font-semibold" />
+          <span data-testid="discipline-cost" className="flex items-baseline gap-1.5">
+            <span className="text-xs text-ink-muted">{t.costPeriod[kind] ?? kind}</span>
+            <RText value={sumR.period} className="font-semibold" />
+            {sumR.lookback !== null && (
+              <>
+                <span className="text-xs text-ink-muted">· {t.costLookback}</span>
+                <RText value={sumR.lookback} className="font-semibold" />
+              </>
+            )}
+          </span>
         </StripValue>
+      ) : (
+        discipline.r_cost !== null && (
+          <StripValue label={t.rCost}>
+            <RText value={discipline.r_cost} className="font-semibold" />
+          </StripValue>
+        )
       )}
       {discipline.top_violation !== null && (
         <StripValue label={t.topViolation}>

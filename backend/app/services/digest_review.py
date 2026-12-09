@@ -132,6 +132,17 @@ def _next_focus(outcome: ReviewOutcome, inp: ReviewInput) -> Json | None:
     }
 
 
+def _discipline_sum_r(payload: Json) -> Json:
+    """Backend R of the violated trades: this period and, weekly, the 4-week lookback (owner
+    2026-12-09: the strip shows both, so a lucky week does not read as a good habit)."""
+    d = payload["discipline"]
+    lookback = d.get("lookback_violated")
+    return {
+        "period": d["violated_sum_r"],
+        "lookback": None if lookback is None else lookback["sum_r"],
+    }
+
+
 def review_json(outcome: ReviewOutcome, inp: ReviewInput, now: datetime) -> Json:
     return {
         "status": outcome.status,
@@ -139,6 +150,7 @@ def review_json(outcome: ReviewOutcome, inp: ReviewInput, now: datetime) -> Json
         "problems": list(outcome.problems),
         "fixups": list(outcome.fixups),
         "next_focus": _next_focus(outcome, inp),
+        "discipline_sum_r": _discipline_sum_r(inp.payload),
         "model": outcome.model,
         "created_at": now.isoformat().replace("+00:00", "Z"),
     }

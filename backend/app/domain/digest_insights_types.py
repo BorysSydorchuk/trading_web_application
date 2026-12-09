@@ -50,6 +50,7 @@ class Finding:
 class Side:
     trades: int
     sum_r: Decimal
+    trade_ids: tuple[int, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -69,6 +70,9 @@ class Discipline:
     clean_sum_r: Decimal
     top_violation: ViolationRow | None
     by_type: tuple[ViolationRow, ...]
+    # weekly: violated trades over the 4-week lookback incl. this week (owner 2026-12-09: a
+    # lucky week must not read as a good habit); None for monthly or without a lookback
+    lookback_violated: Side | None = None
 
 
 @dataclass(frozen=True)
@@ -87,6 +91,7 @@ class Execution:
     losers_full_sl: Side
     losers_early: Side
     planned_rr: PlannedRr
+    mfe_trade_ids: tuple[int, ...] = ()
 
 
 @dataclass(frozen=True)

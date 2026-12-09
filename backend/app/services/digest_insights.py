@@ -344,6 +344,10 @@ def _side(side: dit.Side) -> Json:
     return {"trades": side.trades, "sum_r": num(side.sum_r)}
 
 
+def _cited_side(side: dit.Side) -> Json:
+    return {**_side(side), "evidence_trade_ids": list(side.trade_ids)}
+
+
 def _row(row: dit.PeriodRow) -> Json:
     return {
         "label": row.label,
@@ -373,6 +377,7 @@ def _discipline(d: dit.Discipline) -> Json:
         "clean_sum_r": num(d.clean_sum_r),
         "top_violation": None if d.top_violation is None else _violation(d.top_violation),
         "by_type": [_violation(r) for r in d.by_type],
+        "lookback_violated": None if d.lookback_violated is None else _side(d.lookback_violated),
     }
 
 
@@ -382,8 +387,9 @@ def _execution(e: dit.Execution) -> Json:
         "avg_mfe_r": num(e.avg_mfe_r),
         "avg_realized_r": num(e.avg_realized_r),
         "mfe_left_r": num(e.mfe_left_r),
-        "losers_full_sl": _side(e.losers_full_sl),
-        "losers_early": _side(e.losers_early),
+        "mfe_trade_ids": list(e.mfe_trade_ids),
+        "losers_full_sl": _cited_side(e.losers_full_sl),
+        "losers_early": _cited_side(e.losers_early),
         "planned_rr": {
             "trades": e.planned_rr.trades,
             "avg_planned_rr": num(e.planned_rr.avg_planned_rr),

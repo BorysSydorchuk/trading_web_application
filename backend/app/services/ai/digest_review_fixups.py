@@ -23,6 +23,7 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 
 from app.domain.extraction import InvalidAnswer
+from app.services.ai.trade_refs import cited_trade_ids, evidence_ids
 
 MAX_TEXT = 400
 MAX_CLAIMS = {"worked": 3, "cost_me": 3, "emotions": 2}
@@ -96,20 +97,37 @@ def _usable(claim: Any) -> bool:
     )
 
 
+def _outside_evidence(claim: Any, ids: set[int]) -> list[int]:
+    """Trades the claim text cites that are not in its own evidence (owner 2026-12-09)."""
+    if not isinstance(claim, Mapping):
+        return []
+    text, own = claim.get("claim"), claim.get("evidence_trade_ids")
+    if not isinstance(text, str) or not isinstance(own, list):
+        return []
+    return sorted(cited_trade_ids(text, ids) - set(own))
+
+
 def _fix_claims(
     answer: Json, name: str, payload: Mapping[str, Any], fixups: list[str]
 ) -> list[Any] | None:
     items = answer.get(name)
     if not isinstance(items, list):
         return None
+    ids = evidence_ids(payload)
     kept = []
     for index, claim in enumerate(items):
         if not _usable(claim):
             fixups.append(f"{name}[{index}]: dropped (no evidence ids or no text)")
             continue
-        kept.append(
-            _fix_claim(claim, f"{name}[{index}]", fixups) if isinstance(claim, dict) else claim
-        )
+        fixed = _fix_claim(claim, f"{name}[{index}]", fixups) if isinstance(claim, dict) else claim
+        outside = _outside_evidence(fixed, ids)  # after the evidence list was cut to its max
+        if outside:
+            cites = ", ".join(f"#{n}" for n in outside)
+            fixups.append(
+                f"{name}[{index}]: dropped (cites {cites} outside its evidence_trade_ids)"
+            )
+            continue
+        kept.append(fixed)
     limit = MAX_CLAIMS[name]
     if len(kept) > limit:
         rank = _finding_rank(payload)

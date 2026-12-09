@@ -1499,6 +1499,8 @@ export const uk = {
       discipline: 'Дисципліна',
       violations: 'Порушень',
       rCost: 'Ціна порушень',
+      costPeriod: { weekly: 'тиждень', monthly: 'місяць' } as Record<string, string>,
+      costLookback: '4 тижні',
       topViolation: 'Найчастіше',
       emotions: 'Емоції',
       focusNext: { weekly: 'Фокус на наступний тиждень', monthly: 'Фокус на наступний місяць' },

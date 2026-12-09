@@ -469,13 +469,14 @@ def _execution(trades: Sequence[InsightTrade], breakeven_r: Decimal = WIN_R) -> 
         avg_mfe_r=_avg([t.mfe_r for t in with_mfe if t.mfe_r is not None]),
         avg_realized_r=_avg(_r_values(with_mfe)),
         mfe_left_r=left,
-        losers_full_sl=Side(len(full), sum(_r_values(full), ZERO)),
-        losers_early=Side(len(early), sum(_r_values(early), ZERO)),
+        losers_full_sl=Side(len(full), sum(_r_values(full), ZERO), tuple(t.id for t in full)),
+        losers_early=Side(len(early), sum(_r_values(early), ZERO), tuple(t.id for t in early)),
         planned_rr=PlannedRr(
             trades=len(planned),
             avg_planned_rr=_avg([t.planned_rr for t in planned if t.planned_rr is not None]),
             avg_realized_r=_avg(_r_values(planned)),
         ),
+        mfe_trade_ids=tuple(t.id for t in with_mfe),
     )
 
 
@@ -484,7 +485,7 @@ def _mfe_finding(trades: Sequence[InsightTrade], execution: Execution, kind: str
     if n < MIN_GROUP or execution.mfe_left_r <= 0:
         return None
     impact = -execution.mfe_left_r * MFE_WEIGHT
-    ids = tuple(t.id for t in trades if t.r is not None and _is_win(t) and t.mfe_r is not None)
+    ids = execution.mfe_trade_ids
     return Finding(
         id="",
         kind="execution",
@@ -538,6 +539,13 @@ def _discipline(trades: Sequence[InsightTrade], labels: Labels) -> Discipline:
         top_violation=by_type[0] if by_type else None,
         by_type=by_type,
     )
+
+
+def _lookback_violated(inp: InsightInput) -> Side | None:
+    if inp.kind != "weekly" or not inp.lookback:
+        return None
+    violated = [t for p in (*inp.lookback, inp.current) for t in p.trades if t.violations]
+    return Side(len(violated), sum(_r_values(violated), ZERO), tuple(t.id for t in violated))
 
 
 def bias_days(marks: Iterable[BiasMark]) -> BiasDays:
@@ -752,7 +760,9 @@ def build_insights(inp: InsightInput) -> Insights:
         totals=totals,
         findings=ranked[:TOP_FINDINGS],
         all_findings=ranked,
-        discipline=_discipline(trades, inp.labels),
+        discipline=replace(
+            _discipline(trades, inp.labels), lookback_violated=_lookback_violated(inp)
+        ),
         execution=execution,
         bias=bias,
         trend=trend,
