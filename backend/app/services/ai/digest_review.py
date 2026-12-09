@@ -39,6 +39,7 @@ from app.services.ai.extraction import (
     call_model,
 )
 from app.services.ai.prompt import load_prompt
+from app.services.ai.trade_refs import cited, evidence_ids, mark_trade_ids
 from app.services.ai.usage_log import UsageLog
 
 logger = logging.getLogger(__name__)
@@ -266,25 +267,10 @@ def build_payload(
     }
 
 
-def _cited(payload: Mapping[str, Any]) -> Iterator[int]:
-    """Citable trade ids by priority: ranked findings, violation types, last focus."""
-    for f in payload["findings"]:
-        yield from f["evidence_trade_ids"]
-    for row in payload["discipline"]["by_type"]:
-        yield from row["evidence_trade_ids"]
-    focus = payload.get("previous_focus")
-    if focus:
-        yield from focus["measured_trade_ids"]
-
-
-def evidence_ids(payload: Mapping[str, Any]) -> set[int]:
-    return set(_cited(payload))
-
-
 def journal_ids(payload: Mapping[str, Any], limit: int = MAX_JOURNAL_TRADES) -> list[int]:
     """The trades whose journal texts go to the model: the first ``limit`` citable ids in
     priority order (claims may still cite any id in ``evidence_ids``)."""
-    return list(dict.fromkeys(_cited(payload)))[:limit]
+    return list(dict.fromkeys(cited(payload)))[:limit]
 
 
 # --- grounding -------------------------------------------------------------------------------
@@ -369,24 +355,6 @@ def _texts(answer: DigestReviewAnswer) -> list[str]:
     if answer.next_focus:
         texts.extend([answer.next_focus.rule, answer.next_focus.metric])
     return texts
-
-
-# A trade number (owner 2026-12-08): «угода/угоди/угоді/угоду/угодою 14» or «(29)» right after
-# a closing quote. Counted as an id only when it is an evidence trade id of the input.
-_TRADE_WORD = re.compile(r"(?<!\w)(угод(?:а|и|і|у|ою)\s+)(\d+)(?![\d.,]\d)", re.IGNORECASE)
-_QUOTED_ID = re.compile(r"([»\"”]\s*\()(\d+)(\))")
-
-
-def mark_trade_ids(text: str, ids: set[int]) -> str:
-    """``text`` with trade references written as «#14» (never read as numbers)."""
-
-    def mark(m: re.Match[str]) -> str:
-        return f"{m.group(1)}#{m.group(2)}" if int(m.group(2)) in ids else m.group(0)
-
-    def mark_quoted(m: re.Match[str]) -> str:
-        return f"{m.group(1)}#{m.group(2)}{m.group(3)}" if int(m.group(2)) in ids else m.group(0)
-
-    return _QUOTED_ID.sub(mark_quoted, _TRADE_WORD.sub(mark, text))
 
 
 def _number_problems(texts: Iterable[str], payload: Mapping[str, Any]) -> list[str]:

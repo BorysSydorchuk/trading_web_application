@@ -19,8 +19,8 @@ calculate anything yourself.
   over the lookback, write its `scope_label`, e.g. «за 4 тижні»), `streak` (periods in a row),
   `evidence_trade_ids`, and `focusable` (may become the next focus).
 - `discipline`: violations count, R of violated vs clean trades, the costliest violation type.
-- `execution`: R left on winners (MFE vs realized), losers that ran to the full stop vs early
-  exits, planned vs realized RR.
+- `execution`: R left on winners (MFE vs realized, `mfe_trade_ids`), losers that ran to the full
+  stop vs early exits (each with `evidence_trade_ids`), planned vs realized RR.
 - `bias`: counted per day (a day is right, wrong or mixed), and the R of trades with and
   against the bias.
 - `trend`: the lookback periods and this one; `streaks`.
@@ -40,7 +40,8 @@ calculate anything yourself.
 2. % and R only. Never money, a currency, a balance, equity or an account size. `[сума]` in a
    text is a removed amount: leave it out.
 3. Every claim in `worked`, `cost_me` and `emotions` must list `evidence_trade_ids` taken from
-   the findings it is based on. No claim without evidence.
+   the findings it is based on. No claim without evidence. A claim may name only trades that
+   are in its own `evidence_trade_ids`; a claim naming any other trade is dropped.
 4. Write a trade number with «#»: «#14», never «угода 14» without it. Use only the Ukrainian
    labels from the input. Never write internal keys or English option
    names in snake_case.

@@ -131,6 +131,8 @@ export interface AiReview {
   problems: string[]
   /** Soft-limit fixes made by the backend (owner 2026-12-08); absent in older reviews. */
   fixups?: string[]
+  /** Backend R of violated trades: this period and (weekly) the 4-week lookback (owner 2026-12-09); absent in older reviews. */
+  discipline_sum_r?: { period: string; lookback: string | null }
   next_focus: {
     rule: string
     metric: string

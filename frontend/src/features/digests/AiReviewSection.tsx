@@ -83,7 +83,7 @@ function ReviewBody({ digest }: { digest: Digest }) {
   const aiReview = digest.ai_review ?? null
   if (aiReview !== null) {
     if (aiReview.status !== 'ok' || aiReview.answer === null) return <FailedReview review={aiReview} />
-    return <ReviewAnswerView answer={aiReview.answer} kind={digest.kind} />
+    return <ReviewAnswerView answer={aiReview.answer} kind={digest.kind} disciplineSumR={aiReview.discipline_sum_r} />
   }
   if (!digest.ai_summary) return <p className="m-0 text-sm text-ink-muted">{t.empty}</p>
   if (digest.ai_summary_has_money) return <MoneySummary text={digest.ai_summary} />

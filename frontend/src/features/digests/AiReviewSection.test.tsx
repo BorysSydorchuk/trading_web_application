@@ -51,6 +51,23 @@ describe('AiReviewSection: the review', () => {
     expect(screen.getByRole('button', { name: t.refresh })).toBeEnabled()
   })
 
+  it('shows the week and the 4-week cost of violations side by side', () => {
+    const aiReview = fixtureAiReview({ discipline_sum_r: { period: '3.69', lookback: '-3.96' } })
+    renderWithProviders(<AiReviewSection digest={fixtureDigest({ ai_review: aiReview })} />)
+    const cost = within(region(t.discipline)).getByTestId('discipline-cost')
+    expect(cost).toHaveTextContent(`${t.costPeriod.weekly}${formatR('3.69')}· ${t.costLookback}${formatR('-3.96')}`)
+    expect(within(cost).getByText(formatR('3.69'))).toHaveClass('text-profit')
+    expect(within(cost).getByText(formatR('-3.96'))).toHaveClass('text-loss')
+  })
+
+  it('shows only the period cost without a lookback (monthly)', () => {
+    const aiReview = fixtureAiReview({ discipline_sum_r: { period: '-1.50', lookback: null } })
+    renderWithProviders(<AiReviewSection digest={fixtureDigest({ kind: 'monthly', ai_review: aiReview })} />)
+    const cost = within(region(t.discipline)).getByTestId('discipline-cost')
+    expect(cost).toHaveTextContent(`${t.costPeriod.monthly}${formatR('-1.50')}`)
+    expect(cost).not.toHaveTextContent(t.costLookback)
+  })
+
   it('names the monthly focus and tones a worse verdict as a loss', () => {
     const answer = fixtureAnswer({
       last_focus_review: { focus: 'Без перезаходів', measured_result: '2 угоди, −1.00R', verdict: 'гірше' },

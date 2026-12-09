@@ -254,6 +254,10 @@ def test_grounded_review_is_stored_with_the_next_focus_definition(
         "label": "Сесія «Нью-Йорк»",
     }
     assert focus["baseline"]["trades"] == 6
+    assert stored["discipline_sum_r"] == {
+        "period": data["discipline"]["violated_sum_r"],
+        "lookback": "-5.00",  # the earlier weeks are empty: 4 weeks = this week
+    }
     [request] = model.requests
     payload = json.loads(request.user_text)
     assert raw_keys_in(payload, raw_keys()) == []
