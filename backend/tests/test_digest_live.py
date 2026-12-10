@@ -180,9 +180,12 @@ def test_refresh_all_skips_a_failing_digest_and_does_the_rest(
         return real(db, kind, start, end)
 
     monkeypatch.setattr(service, "_snapshot", failing_weekly)
-    with caplog.at_level("ERROR"):
+    with caplog.at_level("WARNING"):
         assert service.refresh_all(session, NOW) == [monthly["id"]]
-    assert f"digest {weekly['id']}" in caplog.text
+    # a known refusal is one warning line, no traceback every 5 minutes
+    assert f"Digest {weekly['id']} live refresh failed" in caplog.text
+    assert "mixed_currency" in caplog.text
+    assert "Traceback" not in caplog.text
 
 
 def test_open_shows_the_stored_numbers_when_the_recompute_fails(
@@ -200,7 +203,7 @@ def test_open_shows_the_stored_numbers_when_the_recompute_fails(
         raise ApiError(409, "mixed_currency", "Accounts use different currencies")
 
     monkeypatch.setattr(service, "_snapshot", broken)
-    with caplog.at_level("ERROR"):
+    with caplog.at_level("WARNING"):
         data = opened(client, made["id"])
 
     assert combined(data, "trades") == 3  # stored numbers, never a failed page
@@ -214,3 +217,63 @@ def test_exclusion_still_recomputes_at_once(
     ok(exclude(client, week["test"].id))
 
     assert stored(session, made["id"]).metrics["combined"]["metrics"]["trades"]["value"] == 2
+
+
+def test_an_unexpected_error_on_open_still_shows_the_stored_numbers(
+    client: TestClient,
+    session: Session,
+    account: Account,
+    week: dict[str, Trade],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    made = create(client)
+    closed(session, account, TODAY - timedelta(hours=2), "30.00", "0.3")
+
+    def broken(*_a: Any) -> Any:
+        raise ValueError("odd data")
+
+    monkeypatch.setattr(service, "_snapshot", broken)
+    assert combined(opened(client, made["id"]), "trades") == 3
+
+
+def test_a_digest_without_ai_text_never_gets_the_stale_mark(
+    client: TestClient, session: Session, account: Account, week: dict[str, Trade]
+) -> None:
+    made = create(client)
+    closed(session, account, TODAY - timedelta(hours=2), "30.00", "0.3")
+
+    assert service.refresh_all(session, NOW) == [made["id"]]
+    assert stored(session, made["id"]).ai_summary_stale_at is None
+
+
+def test_a_change_outside_the_shown_numbers_is_stored_but_not_stale(
+    client: TestClient,
+    session: Session,
+    account: Account,
+    week: dict[str, Trade],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Only a change of the numbers the review talks about (``shown_numbers``) marks it stale;
+    any other snapshot change (chart points, ...) is stored silently."""
+    made = create(client)
+    with_ai(session, made["id"])
+    closed(session, account, TODAY - timedelta(hours=2), "30.00", "0.3")
+    monkeypatch.setattr(service, "shown_numbers", lambda _metrics: {"same": True})
+
+    assert service.refresh_all(session, NOW) == [made["id"]]
+    assert stored(session, made["id"]).ai_summary_stale_at is None
+
+
+def test_ai_review_request_refreshes_the_numbers_first(
+    client: TestClient, session: Session, account: Account, week: dict[str, Trade]
+) -> None:
+    """Review HIGH: «Оновити» after an SL edit must not leave stored numbers behind the data the
+    AI sees; otherwise the next refresh would mark the fresh review stale."""
+    made = create(client)
+    closed(session, account, TODAY - timedelta(hours=2), "30.00", "0.3")
+
+    response = client.post(f"/api/digests/{made['id']}/ai-review")  # no AI key in tests: 503
+
+    assert response.status_code == 503
+    assert stored(session, made["id"]).metrics["combined"]["metrics"]["trades"]["value"] == 4
+    assert service.refresh_all(session, NOW) == []  # nothing left to recompute

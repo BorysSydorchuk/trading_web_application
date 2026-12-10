@@ -124,6 +124,7 @@ def create_ai_summary(
     client: ModelClient | None = Depends(get_model_client),
     usage_log: UsageLog = Depends(get_usage_log),
     key_tracker: KeyStatusTracker = Depends(get_key_tracker),
+    now: datetime = Depends(utc_now),
 ) -> schemas.DigestOut:
     """One AI call (the digest-summary model, M8-13); stores and returns the digest.
 
@@ -131,6 +132,7 @@ def create_ai_summary(
     Order: 404 → 422 unknown model → 503 ai_not_configured → AI call (502 ai_error leaves
     ai_summary unchanged). A one-off model gets no fallback to another model.
     """
+    service.refresh_stored(db, digest_id, now)  # live numbers first (the summary reads them)
     summary_input = service.ai_summary_input(db, digest_id)
     db.rollback()  # no transaction stays open during the (slow) AI call
     requested = body.model if body is not None else None
@@ -177,6 +179,7 @@ def create_ai_review(
     stored as ``failed_schema`` / ``failed_grounding`` (200) and keeps an earlier ``ok``
     review's next focus. The stale mark stays when the digest was recomputed during the call.
     """
+    service.refresh_stored(db, digest_id, now)  # stored numbers = the data the AI sees
     inp = review_service.review_input(db, digest_id)
     db.rollback()  # no transaction stays open during the (slow) AI call
     if not review_service.has_trades(inp.payload):

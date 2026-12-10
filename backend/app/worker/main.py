@@ -128,6 +128,7 @@ DIGEST_REFRESH_INTERVAL_S = 300
 
 
 def default_digest_refresh_job() -> None:
+    """Recompute the saved digests' numbers on a fresh session (errors: `_safe` logs them)."""
     with get_session_factory()() as db:
         refresh_digests(db, datetime.now(UTC))
 
