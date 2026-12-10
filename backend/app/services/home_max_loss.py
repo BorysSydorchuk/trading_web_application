@@ -1,11 +1,12 @@
 """«До макс. збитку» KPI of `GET /api/home` (follow-up to M8-10b, 2026-11-20; docs/api.md).
 
-FundedNext Stellar static max loss: the account fails when equity <= size x (1 +
-account_limits.max_drawdown_pct / 100), size = accounts.reference_balance. The KPI is the
-distance of equity now to that floor in percent of the size. Equity now: a fresh worker
-balance sync (accounts.equity, ``mt5``), else the last synced balance (floating unknown,
-``balance``), else size + every closed net P&L + the cash open trades already booked
-(``trades``). Money side: M8-01 excluded trades count (real money).
+Static max loss: the account fails when equity <= size x (1 + limit / 100), size =
+accounts.reference_balance; limit = firms.yaml entry, else the account's Settings value
+(FundedNext 8 %), else rules.yaml account_limits.max_drawdown_pct (account_firm_limits). The
+KPI is the distance of equity now to that floor in percent of the size. Equity now: a fresh
+worker balance sync (accounts.equity, ``mt5``), else the last synced balance (floating
+unknown, ``balance``), else size + every closed net P&L + the cash open trades already
+booked (``trades``). Money side: M8-01 excluded trades count (real money).
 """
 
 from __future__ import annotations

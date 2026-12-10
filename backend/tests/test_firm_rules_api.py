@@ -580,6 +580,23 @@ def test_dashboard_max_loss_banner_uses_the_settings_limit(
     assert (flags["firm_day"], flags["firm_max_loss"]) == (False, flagged)
 
 
+def test_settings_daily_loss_without_a_firm_entry_is_no_firm_day(
+    client: TestClient, session: Session
+) -> None:
+    """R-03 review: a Settings daily loss alone (no firms.yaml entry) never makes a firm daily
+    floor: no banner flag, no Home firm_day / firm_day alert."""
+    account = add_account(session, "Alpha", 1, reference_balance=D("10000.00"))
+    account.daily_loss_pct = D("4.00")
+    session.commit()
+    open_position(session, account)
+    synced(session, account, "10000.00", "9000.00", FRESH)
+
+    assert stop(client)["firm_day"] is False
+    limits = client.get("/api/home", params={"account_id": account.id}).json()["limits"]
+    assert limits["firm_day"] is None
+    assert (limits["firm_alert"] or {}).get("kind") != "firm_day"
+
+
 def test_dashboard_broken_firms_file_is_a_config_error(
     client: TestClient, session: Session, config_copy: Path
 ) -> None:
