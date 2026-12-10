@@ -186,6 +186,7 @@ os.environ["DATABASE_URL"] = TEST_DATABASE_URL
 os.environ["TEST_DATABASE_URL"] = TEST_DATABASE_URL
 os.environ["LOG_DIR"] = tempfile.mkdtemp(prefix="tj-test-logs-")
 os.environ["DATA_DIR"] = tempfile.mkdtemp(prefix="tj-test-data-")
+os.environ["AUDIO_BACKUP_DIR"] = tempfile.mkdtemp(prefix="tj-test-audio-backup-")
 # Tests never call the real Anthropic API: no key unless a test sets one (with a fake client).
 os.environ["ANTHROPIC_API_KEY"] = ""
 # Tests never call cTrader: no app credentials unless a test passes fakes explicitly.

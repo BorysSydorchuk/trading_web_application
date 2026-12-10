@@ -1178,3 +1178,11 @@ Stored in `digests.ai_review` (JSONB, migration). `ai_summary` (old text) stays 
 - `GET /api/dashboard` `stop.firm_max_loss` uses the same effective max loss as Home «До макс. збитку»:
   firms.yaml, else the account's Settings value (FundedNext 8 %), else rules.yaml `account_limits`.
   `stop.firm_day` still needs a firms.yaml entry (no firm daily floor otherwise).
+
+## 2026-12-10 — Audio backup status (owner plan F; review B-04)
+
+- `GET /api/backups/status` (and `/api/health` `backups`) gains `audio`: `{state: ok|failed|overdue|none,
+  last_success_at, last_error_at, last_error, files, bytes}` from `<AUDIO_BACKUP_DIR>/audio/state.json`
+  (read only, no scan). `failed`: the last run failed after the last success; `overdue`: no success for
+  2 days; `none`: never ran. The status chip turns into «Потрібна увага» when audio is failed / overdue.
+

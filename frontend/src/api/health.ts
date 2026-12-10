@@ -29,6 +29,17 @@ export interface BackupStatus {
   failed_attempts: number
   next_due_at: string
   retry_at: string | null
+  /** Audio note snapshots (owner plan F 2026-12-10); optional for old payloads. */
+  audio?: AudioBackupStatus | null
+}
+
+export interface AudioBackupStatus {
+  state: 'ok' | 'failed' | 'overdue' | 'none'
+  last_success_at: string | null
+  last_error_at: string | null
+  last_error: string | null
+  files: number | null
+  bytes: number | null
 }
 
 export const HEALTH_POLL_MS = 15_000
