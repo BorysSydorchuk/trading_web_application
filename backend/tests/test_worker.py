@@ -64,6 +64,7 @@ def test_build_scheduler_registers_heartbeat(settings: Settings) -> None:
         "daily_backup",
         "backup_recovery",
         "ctrader_balance",
+        "digest_refresh",
         # M8-12: Windows only (re-hide the MT5 windows of terminals the app started).
         *(["mt5_windows"] if sys.platform == "win32" else []),
     ]
@@ -528,3 +529,31 @@ def test_transcription_job_checks_idle_unload_after_every_cycle(
     assert len(made) == 1
     assert calls == [made[0], made[0]]
     assert made[0].unload_checks == 2
+
+
+def test_digest_refresh_job_every_5_minutes_uses_its_own_session(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Live digests (owner 2026-12-10): the job recomputes the saved digests' numbers."""
+    from app.worker import main as worker_main
+
+    calls: list[object] = []
+
+    class FakeSession:
+        def __enter__(self) -> FakeSession:
+            return self
+
+        def __exit__(self, *_exc: object) -> None:
+            calls.append("closed")
+
+    monkeypatch.setattr(worker_main, "get_session_factory", lambda: FakeSession)
+    monkeypatch.setattr(worker_main, "refresh_digests", lambda db, now: calls.append(db))
+
+    worker_main.default_digest_refresh_job()
+
+    assert isinstance(calls[0], FakeSession)
+    assert calls[1] == "closed"
+    scheduler = build_scheduler(settings, engine_getter=_broken_engine)
+    job = scheduler.get_job(worker_main.DIGEST_REFRESH_JOB_ID)
+    assert job is not None
+    assert job.trigger.interval == timedelta(seconds=300)

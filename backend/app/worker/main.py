@@ -53,6 +53,7 @@ from app.services.ai.warmup import (
     WARMUP_JOB_INTERVAL_S,
     WarmupJob,
 )
+from app.services.digests import refresh_all as refresh_digests
 from app.services.journal_requirements import sync_requirements
 from app.services.open_positions_snapshot import snapshot_path
 from app.services.risk_base import recompute_all
@@ -118,6 +119,17 @@ def _safe(job_id: str, func: Callable[[], None]) -> Callable[[], None]:
             logger.exception("Job %r failed; the worker keeps running", job_id)
 
     return wrapper
+
+
+# Live digest numbers (owner 2026-12-10): saved digests follow SL edits, size changes, late
+# syncs and exclusions; the AI review is only marked stale, never regenerated here.
+DIGEST_REFRESH_JOB_ID = "digest_refresh"
+DIGEST_REFRESH_INTERVAL_S = 300
+
+
+def default_digest_refresh_job() -> None:
+    with get_session_factory()() as db:
+        refresh_digests(db, datetime.now(UTC))
 
 
 def heartbeat(engine_getter: Callable[[], Engine] = get_engine) -> bool:
@@ -255,6 +267,7 @@ def build_scheduler(
     backup_job: Callable[[], None] | None = None,
     terminals_job: Callable[[], None] | None = None,
     ctrader_job: Callable[[], None] | None = None,
+    digest_refresh_job: Callable[[], None] | None = None,
 ) -> BackgroundScheduler:
     """Return a configured (not started) scheduler with all worker jobs registered."""
     settings = settings or get_settings()
@@ -371,6 +384,15 @@ def build_scheduler(
         trigger=IntervalTrigger(seconds=CTRADER_JOB_INTERVAL_S, timezone=UTC),
         id=CTRADER_JOB_ID,
         name=CTRADER_JOB_ID,
+        max_instances=1,
+        coalesce=True,
+        replace_existing=True,
+    )
+    scheduler.add_job(
+        _safe(DIGEST_REFRESH_JOB_ID, digest_refresh_job or default_digest_refresh_job),
+        trigger=IntervalTrigger(seconds=DIGEST_REFRESH_INTERVAL_S, timezone=UTC),
+        id=DIGEST_REFRESH_JOB_ID,
+        name=DIGEST_REFRESH_JOB_ID,
         max_instances=1,
         coalesce=True,
         replace_existing=True,

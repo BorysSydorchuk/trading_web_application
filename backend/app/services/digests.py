@@ -11,6 +11,7 @@ Periods and the suggestion clock are Brussels local time (DECISIONS 2026-10-31).
 
 from __future__ import annotations
 
+import json
 import logging
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -20,6 +21,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import ColumnElement, Date, and_, cast, func, or_, select
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, selectinload
 
 from app.config_files import ConfigError, get_rules
@@ -425,6 +427,67 @@ def _recompute(db: Session, digest: Digest, now: datetime) -> bool:
     return changed
 
 
+def refresh(db: Session, digest: Digest, now: datetime) -> bool:
+    """Live numbers (owner 2026-12-10, review R-02): recompute the saved digest from the current
+    trades, sizes and exclusions; store only when anything differs (True). A saved AI review /
+    summary is never regenerated here: it gets the stale mark when the shown numbers changed,
+    and only the owner's «Оновити» makes a new one. Flushes nothing, never commits."""
+    kind: dm.PeriodKind = "weekly" if digest.kind == "weekly" else "monthly"
+    metrics = _json_roundtrip(_snapshot(db, kind, digest.period_start, digest.period_end))
+    if metrics == digest.metrics:
+        return False
+    if (digest.ai_summary or digest.ai_review) and shown_numbers(metrics) != shown_numbers(
+        digest.metrics
+    ):
+        digest.ai_summary_stale_at = now
+    digest.metrics = metrics
+    digest.generated_at = now
+    return True
+
+
+def _json_roundtrip(metrics: Json) -> Json:
+    """The snapshot as JSONB gives it back (tuples -> lists ...), so equality means «same»."""
+    loaded: Json = json.loads(json.dumps(metrics, default=str))
+    return loaded
+
+
+def _refresh_on_open(db: Session, digest: Digest, now: datetime) -> None:
+    """Opening a digest shows live numbers; a failed recompute shows the stored ones (logged),
+    never a failed page."""
+    try:
+        changed = refresh(db, digest, now)
+    except (ApiError, SQLAlchemyError):
+        db.rollback()
+        logger.exception(
+            "Digest %s numbers not recomputed on open; stored numbers shown", digest.id
+        )
+        return
+    if changed:
+        db.commit()
+        logger.info("Digest %s %s numbers recomputed on open", digest.kind, digest.period_start)
+
+
+def refresh_all(db: Session, now: datetime) -> list[int]:
+    """Worker job: refresh every saved digest; ids of those that changed, in period order.
+    One failing digest is logged and skipped; each change is committed on its own."""
+    ids = list(db.scalars(select(Digest.id).order_by(Digest.period_start, Digest.id)))
+    changed: list[int] = []
+    for digest_id in ids:
+        digest = db.get(Digest, digest_id)
+        if digest is None:
+            continue
+        try:
+            if refresh(db, digest, now):
+                db.commit()
+                changed.append(digest_id)
+        except (ApiError, SQLAlchemyError):
+            db.rollback()
+            logger.exception("Live refresh of digest %s failed; it keeps its numbers", digest_id)
+    if changed:
+        logger.info("Digests recomputed (live numbers): %s", changed)
+    return changed
+
+
 def recompute_all(db: Session, now: datetime) -> list[tuple[int, bool]]:
     """Recompute every saved digest after a formula change (M8-10b fixes: shared % base).
     Flushes, never commits. Returns (digest id, numbers changed) in period order."""
@@ -470,15 +533,18 @@ def create_missing(db: Session, now: datetime) -> list[tuple[Digest, int]]:
     return created
 
 
-def get(db: Session, digest_id: int) -> schemas.DigestOut:
-    return _out(db, _get_or_404(db, digest_id))
+def get(db: Session, digest_id: int, now: datetime) -> schemas.DigestOut:
+    digest = _get_or_404(db, digest_id)
+    _refresh_on_open(db, digest, now)
+    return _out(db, digest)
 
 
-def get_by_period(db: Session, kind: dm.PeriodKind, day: date) -> schemas.DigestOut:
+def get_by_period(db: Session, kind: dm.PeriodKind, day: date, now: datetime) -> schemas.DigestOut:
     start, _ = _period(kind, day)
     digest = _find(db, kind, start)
     if digest is None:
         raise ApiError(404, "not_found", f"No {kind} digest for the period starting {start}")
+    _refresh_on_open(db, digest, now)
     return _out(db, digest)
 
 

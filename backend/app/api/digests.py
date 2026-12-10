@@ -81,14 +81,21 @@ def get_unviewed(
 
 @router.get("/by-period", response_model=schemas.DigestOut)
 def get_by_period(
-    kind: schemas.DigestKindIn, date: date, db: Session = Depends(get_db)
+    kind: schemas.DigestKindIn,
+    date: date,
+    db: Session = Depends(get_db),
+    now: datetime = Depends(utc_now),
 ) -> schemas.DigestOut:
-    return service.get_by_period(db, kind, date)
+    """Live numbers: recomputed (and stored) when the period's data changed (owner 2026-12-10)."""
+    return service.get_by_period(db, kind, date, now)
 
 
 @router.get("/{digest_id}", response_model=schemas.DigestOut)
-def get_digest(digest_id: int, db: Session = Depends(get_db)) -> schemas.DigestOut:
-    return service.get(db, digest_id)
+def get_digest(
+    digest_id: int, db: Session = Depends(get_db), now: datetime = Depends(utc_now)
+) -> schemas.DigestOut:
+    """Live numbers: recomputed (and stored) when the period's data changed (owner 2026-12-10)."""
+    return service.get(db, digest_id, now)
 
 
 @router.patch("/{digest_id}", response_model=schemas.DigestOut)

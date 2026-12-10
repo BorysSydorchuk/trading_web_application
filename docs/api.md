@@ -1167,3 +1167,15 @@ Grounding check (backend; a failure gets one more call): every number in the tex
   model: string | null, created_at }
 ```
 Stored in `digests.ai_review` (JSONB, migration). `ai_summary` (old text) stays and is shown only while `ai_review` is null; `ai_summary_stale_at` also marks `ai_review` stale. The next period's insights measure `next_focus.definition` (trades matching it: count and sum R vs the baseline): sum R higher by > 0.1 → покращилось, lower by > 0.1 → гірше, else без змін; no trades of the focus group → без угод; a dimension that no longer exists, or group trades without R → не виміряно. The model input carries the journal texts of at most 20 cited trades (priority: ranked findings, violation types, last focus; 1200 chars per text); claims may cite any evidence id. The stale mark is cleared by a new review only when it predates the request (a recompute during the AI call keeps it). The old `POST /api/digests/{id}/ai-summary` stays for API compatibility but the UI no longer calls it (BACKLOG: remove).
+
+## 2026-12-10 — Live digest numbers (owner; architecture review R-02/B-05)
+
+- `GET /api/digests/{id}` and `GET /api/digests/by-period` recompute the saved digest's `metrics` from the
+  current data (SL / R, account size, late-synced trades, exclusions, norm window) and store them only when
+  anything differs (`generated_at` = that time). A failed recompute returns the stored numbers (logged), never
+  an error page. The worker job `digest_refresh` (every 300 s) does the same for every saved digest, so the
+  list rows follow too.
+- The AI review / summary are never regenerated automatically: when the shown numbers changed,
+  `ai_summary_stale_at` is set and the UI says «Підсумок застарів: дані змінено …»; «Оновити» (owner click)
+  makes a new review.
+
