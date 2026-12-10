@@ -11,7 +11,9 @@ Periods and the suggestion clock are Brussels local time (DECISIONS 2026-10-31).
 
 from __future__ import annotations
 
+import json
 import logging
+import time as time_module
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
@@ -415,13 +417,98 @@ def recompute_for_trade(db: Session, close_time: datetime | None, now: datetime)
 def _recompute(db: Session, digest: Digest, now: datetime) -> bool:
     """Numbers only (review texts and summary text kept); True = they changed. A saved AI
     summary gets the stale mark when the numbers changed."""
-    kind: dm.PeriodKind = "weekly" if digest.kind == "weekly" else "monthly"
-    metrics = _snapshot(db, kind, digest.period_start, digest.period_end)
+    metrics = _snapshot(db, _period_kind(digest), digest.period_start, digest.period_end)
     changed = shown_numbers(metrics) != shown_numbers(digest.metrics)
     if (digest.ai_summary or digest.ai_review) and changed:
         digest.ai_summary_stale_at = now
     digest.metrics = metrics
     digest.generated_at = now
+    return changed
+
+
+def _period_kind(digest: Digest) -> dm.PeriodKind:
+    return "weekly" if digest.kind == "weekly" else "monthly"
+
+
+def refresh(db: Session, digest: Digest, now: datetime) -> bool:
+    """Live numbers (owner 2026-12-10, review R-02): recompute the saved digest from the current
+    trades, sizes and exclusions; store only when anything differs (True). A saved AI review /
+    summary is never regenerated here: it gets the stale mark when the shown numbers changed,
+    and only the owner's «Оновити» makes a new one. Flushes nothing, never commits.
+
+    Unlike ``_recompute`` (exclude / include, always rewrites and bumps ``generated_at``), this
+    writes nothing when the snapshot is the same, so the periodic job is idempotent."""
+    metrics = _json_roundtrip(
+        _snapshot(db, _period_kind(digest), digest.period_start, digest.period_end)
+    )
+    if metrics == digest.metrics:
+        return False
+    if (digest.ai_summary or digest.ai_review) and shown_numbers(metrics) != shown_numbers(
+        digest.metrics
+    ):
+        digest.ai_summary_stale_at = now
+    digest.metrics = metrics
+    digest.generated_at = now
+    return True
+
+
+def _json_roundtrip(metrics: Json) -> Json:
+    """The snapshot as JSONB gives it back (tuples -> lists ...), so equality means «same».
+    No ``default``: a non-JSON value fails here as loudly as on store."""
+    loaded: Json = json.loads(json.dumps(metrics))
+    return loaded
+
+
+def _log_refresh_failure(digest_id: int, exc: Exception, what: str) -> None:
+    """A known refusal (mixed currency, config) is one warning line; anything else is logged
+    with its traceback."""
+    if isinstance(exc, ApiError):
+        logger.warning("Digest %s %s: %s (%s)", digest_id, what, exc.code, exc)
+    else:
+        logger.exception("Digest %s %s", digest_id, what)
+
+
+def _refresh_on_open(db: Session, digest: Digest, now: datetime) -> None:
+    """Opening a digest shows live numbers; a failed recompute shows the stored ones (logged),
+    never a failed page."""
+    digest_id = digest.id  # read before a rollback expires the object
+    try:
+        changed = refresh(db, digest, now)
+        if changed:
+            db.commit()
+    except Exception as exc:  # any failure: the stored numbers, never a 500
+        db.rollback()
+        _log_refresh_failure(digest_id, exc, "numbers not recomputed on open; stored numbers shown")
+        return
+    if changed:
+        logger.info("Digest %s numbers recomputed on open", digest_id)
+
+
+def refresh_stored(db: Session, digest_id: int, now: datetime) -> None:
+    """Before an AI review / summary: the stored numbers match the data the AI will see, so a
+    later refresh does not mark the fresh review stale (review HIGH 2026-12-10). 404 unknown."""
+    _refresh_on_open(db, _get_or_404(db, digest_id), now)
+
+
+def refresh_all(db: Session, now: datetime) -> list[int]:
+    """Worker job: refresh every saved digest; ids of those that changed, in period order.
+    One failing digest is logged and skipped; each change is committed on its own."""
+    started = time_module.monotonic()
+    ids = list(db.scalars(select(Digest.id).order_by(Digest.period_start, Digest.id)))
+    changed: list[int] = []
+    for digest_id in ids:
+        try:
+            digest = db.get(Digest, digest_id)
+            if digest is not None and refresh(db, digest, now):
+                db.commit()
+                changed.append(digest_id)
+        except Exception as exc:  # one bad digest never stops the others
+            db.rollback()
+            _log_refresh_failure(digest_id, exc, "live refresh failed; it keeps its numbers")
+    elapsed = time_module.monotonic() - started
+    if changed:
+        logger.info("Digests recomputed (live numbers): %s", changed)
+    logger.debug("Digest live refresh: %d digests in %.2f s", len(ids), elapsed)
     return changed
 
 
@@ -470,15 +557,18 @@ def create_missing(db: Session, now: datetime) -> list[tuple[Digest, int]]:
     return created
 
 
-def get(db: Session, digest_id: int) -> schemas.DigestOut:
-    return _out(db, _get_or_404(db, digest_id))
+def get(db: Session, digest_id: int, now: datetime) -> schemas.DigestOut:
+    digest = _get_or_404(db, digest_id)
+    _refresh_on_open(db, digest, now)
+    return _out(db, digest)
 
 
-def get_by_period(db: Session, kind: dm.PeriodKind, day: date) -> schemas.DigestOut:
+def get_by_period(db: Session, kind: dm.PeriodKind, day: date, now: datetime) -> schemas.DigestOut:
     start, _ = _period(kind, day)
     digest = _find(db, kind, start)
     if digest is None:
         raise ApiError(404, "not_found", f"No {kind} digest for the period starting {start}")
+    _refresh_on_open(db, digest, now)
     return _out(db, digest)
 
 

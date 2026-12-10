@@ -21,6 +21,7 @@ from app.clock import utc_now
 from app.config import get_settings
 from app.db import make_session_factory
 from app.models import Digest, Trade
+from app.services import digests as digests_service
 from app.services.ai.client import AiCallError, ModelRequest
 from app.services.ai.digest_payload import (
     MAX_JOURNAL_TEXT_CHARS,
@@ -410,7 +411,12 @@ def test_the_payload_has_no_money_at_all(
 
 
 def test_an_old_snapshot_sends_no_size_weighted_percent(
-    app: FastAPI, client: TestClient, session: Session, usage_log: UsageLog, set_now: Any
+    app: FastAPI,
+    client: TestClient,
+    session: Session,
+    usage_log: UsageLog,
+    set_now: Any,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     small = add_account(session, "Alpha", 1)
     big = add_account(session, "Beta", 2, reference_balance="100000.00")
@@ -425,6 +431,9 @@ def test_an_old_snapshot_sends_no_size_weighted_percent(
     row.metrics = {**old, "combined": {**old["combined"], "metrics": values}}
     session.commit()
     model = use_model(app, FakeClient([answer()]))
+    # Live numbers (2026-12-10) refresh the snapshot first; this test keeps the old one, as
+    # when that refresh fails and the stored numbers are used.
+    monkeypatch.setattr(digests_service, "refresh_stored", lambda *_a: None)
 
     assert summarise(client, created["id"]).status_code == 200
 

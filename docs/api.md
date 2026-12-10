@@ -1188,4 +1188,15 @@ Stored in `digests.ai_review` (JSONB, migration). `ai_summary` (old text) stays 
   snapshots on disk, hard links counted once
   (read only, no scan). `failed`: the last run failed after the last success; `overdue`: no success for
   2 days; `none`: never ran. The status chip turns into «Потрібна увага» when audio is failed / overdue.
+## 2026-12-10 — Live digest numbers (owner; architecture review R-02/B-05)
+
+- `GET /api/digests/{id}` and `GET /api/digests/by-period` recompute the saved digest's `metrics` from the
+  current data (SL / R, account size, late-synced trades, exclusions, norm window) and store them only when
+  anything differs (`generated_at` = that time). A failed recompute returns the stored numbers (logged), never
+  an error page. The worker job `digest_refresh` (every 300 s) does the same for every saved digest, so the
+  list rows follow within 5 minutes. `POST /{id}/ai-review` and `/ai-summary` refresh the stored numbers
+  first (the AI sees the same data). A known refusal (e.g. `mixed_currency`) is one warning line per run.
+- The AI review / summary are never regenerated automatically: when the shown numbers changed,
+  `ai_summary_stale_at` is set and the UI says «Підсумок застарів: дані змінено …»; «Оновити» (owner click)
+  makes a new review.
 

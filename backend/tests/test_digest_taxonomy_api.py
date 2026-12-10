@@ -9,6 +9,7 @@ from collections.abc import Callable
 from datetime import UTC, date, datetime
 from typing import Any
 
+import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
@@ -130,6 +131,7 @@ def test_poi_combination_and_h1_h4_matrix(
     assert matrix["groups"][0]["net_pnl"] == "130.00"
 
 
+@pytest.mark.usefixtures("frozen_digests")
 def test_an_old_snapshot_without_kind_still_loads(
     client: TestClient, session: Session, set_now: Callable[..., None]
 ) -> None:
