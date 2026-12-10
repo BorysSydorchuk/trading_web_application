@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { Button } from '@/components/ui/button'
+import { useAccounts } from '@/features/accounts/api'
 import { useDashboard } from '@/features/dashboard/api'
 import { DigestSuggestionCard } from '@/features/dashboard/DigestSuggestionCard'
 import { useHomeCharts } from '@/features/dashboard/homeCharts/api'
@@ -51,8 +52,14 @@ export function HomePage() {
   const [metric, setMetric] = useState<HeroMetric>('pnl')
   const dashboard = useDashboard()
   const accounts = dashboard.data?.accounts ?? []
-  // Until the account list arrives the remembered choice is used as is (no extra request).
-  const accountId = !dashboard.data || accounts.some((a) => a.id === selection.accountId) ? selection.accountId : null
+  // Archived accounts stay viewable under «Архів» (owner decision R-05, 2026-12-10).
+  const allAccounts = useAccounts(true)
+  const archived = (allAccounts.data?.items ?? []).filter((a) => a.status === 'archived').map(({ id, name }) => ({ id, name }))
+  // Until the account lists arrive the remembered choice is used as is (no extra request).
+  const known = [...accounts, ...archived]
+  // A failed archive list counts as «no archived accounts»: a stale choice still falls back to all.
+  const archiveLoaded = allAccounts.data !== undefined || allAccounts.isError
+  const accountId = !dashboard.data || !archiveLoaded || known.some((a) => a.id === selection.accountId) ? selection.accountId : null
   const range = rangeOf(selection)
   const charts = useHomeCharts(range, accountId)
   const home = useHome(accountId)
@@ -71,6 +78,7 @@ export function HomePage() {
         session={data?.session ?? null}
         bias={data?.bias_today ?? null}
         accounts={accounts}
+        archived={archived}
         accountId={accountId}
         onAccount={(id) => setSelection({ accountId: id })}
       />
@@ -97,11 +105,12 @@ export function HomePage() {
           error={home.isError && !data ? homeErrorText(home.error) : null}
           accountCount={accounts.length}
           accountId={accountId}
+          archived={data?.account_archived ?? false}
         />
       </div>
       {home.isPending && <p role="status" className="text-sm text-ink-muted">{d.loading}</p>}
       {data && <OpenPositions data={data} />}
-      {data && <KpiRow kpis={data.kpis} metric={metric} onPick={setMetric} />}
+      {data && <KpiRow kpis={data.kpis} metric={metric} onPick={setMetric} archived={data.account_archived ?? false} />}
       <NeedsDescriptionTiles />
       <BottomCharts charts={charts.data} />
       <section aria-label={uk.home.more} className="flex flex-col gap-3">

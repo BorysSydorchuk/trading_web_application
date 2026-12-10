@@ -1,8 +1,8 @@
 """M8-10b ``GET /api/home`` (docs/api.md "M8-10b - «Головна» rebuild").
 
-Pinned here (also in docs/api.md / DECISIONS): ``account_id`` may name any non-archived
-account (archived / unknown -> 404); all accounts = active ones. Session is ``outside`` on
-non-trading days (rules.yaml sync.trading_days). ``pre_ny_missing`` only Mon-Fri.
+Pinned here (also in docs/api.md / DECISIONS): ``account_id`` may name any non-archived account
+(unknown -> 404); period stats count every account, archived included (R-05). Session is
+``outside`` on non-trading days (rules.yaml sync.trading_days). ``pre_ny_missing`` only Mon-Fri.
 ``price_time`` stays set for a stale snapshot entry (the «дані застаріли HH:MM» note).
 """
 
@@ -273,13 +273,74 @@ def test_no_accounts_means_no_limits(client: TestClient) -> None:
     }
 
 
-def test_unknown_or_archived_account_is_404(client: TestClient, session: Session) -> None:
-    old = add_account(session, "Old", 3, status=AccountStatus.ARCHIVED.value)
+def test_unknown_account_is_404(client: TestClient) -> None:
+    response = client.get("/api/home", params={"account_id": 999})
 
-    for account_id in (old.id, 999):
-        response = client.get("/api/home", params={"account_id": account_id})
-        assert response.status_code == 404
-        assert response.json()["error"]["code"] == "not_found"
+    assert response.status_code == 404
+    assert response.json()["error"]["code"] == "not_found"
+
+
+def test_archived_account_counts_in_period_stats_not_in_current_state(
+    client: TestClient, session: Session, alpha: Account
+) -> None:
+    """Owner decision R-05 (2026-12-10): archive hides an account from current-state blocks
+    only; its trades stay in every period statistic, and it stays viewable on its own."""
+    old = add_account(session, "Old", 3, status=AccountStatus.ARCHIVED.value)
+    old.reference_balance = Decimal("10000.00")
+    session.commit()
+    closed(session, old, NOW - timedelta(minutes=30), "100.00", r_multiple=Decimal("1.0"))
+
+    everyone = home(client)
+    alone = home(client, account_id=old.id)
+
+    assert everyone["kpis"]["today"]["trades"] == 1
+    assert Decimal(everyone["kpis"]["today"]["total_r"]) == Decimal("1.0")
+    assert alone["kpis"]["today"]["trades"] == 1
+    assert alone["limits"] is None
+    assert alone["kpis"]["max_loss"] is None
+    assert everyone["limits"]["account_id"] == alpha.id  # current state: active only
+
+
+def test_archived_open_trade_and_flag(client: TestClient, session: Session, alpha: Account) -> None:
+    """R-05: an archived account's open trade is never a live position; the flag tells the UI."""
+    old = add_account(session, "Old", 3, status=AccountStatus.ARCHIVED.value)
+    stale = open_position(session, old)
+    live = open_position(session, alpha, position_id=77)
+
+    everyone = home(client)
+    alone = home(client, account_id=old.id)
+
+    assert {p["trade_id"] for p in everyone["open_positions"]} == {live.id}
+    assert stale.id not in {p["trade_id"] for p in alone["open_positions"]}
+    assert (everyone["account_archived"], alone["account_archived"]) == (False, True)
+    assert home(client, account_id=alpha.id)["account_archived"] is False
+
+
+def test_passed_account_counts_in_all_accounts_stats(
+    client: TestClient, session: Session, alpha: Account
+) -> None:
+    """R-05 widening: only archive hides anything, and only from current state; a passed
+    account's trades count in «all accounts» like in digests (it was left out before)."""
+    passed = add_account(
+        session, "Passed", 4, status=AccountStatus.PASSED.value, reference_balance=D("10000.00")
+    )
+    closed(session, passed, NOW - timedelta(minutes=20), "50.00", r_multiple=D("0.5"))
+
+    today = home(client)["kpis"]["today"]
+
+    assert today["trades"] == 1
+    assert D(today["total_r"]) == D("0.5")
+
+
+def test_a_sizeless_archived_account_never_blanks_the_flat_percent(
+    client: TestClient, session: Session, alpha: Account
+) -> None:
+    add_account(session, "Old sizeless", 5, status=AccountStatus.ARCHIVED.value)
+
+    today = home(client)["kpis"]["today"]
+
+    assert today["trades"] == 0
+    assert today["pct"] is not None
 
 
 @pytest.fixture

@@ -55,6 +55,7 @@ beforeEach(() => {
     http.get('/api/digests/suggestion', () => HttpResponse.json({ weekly: null, monthly: null })),
     http.get('/api/trades', () => HttpResponse.json({ items: [], total: 0 })),
     http.get('/api/bias/status', () => HttpResponse.json(status())),
+    http.get('/api/accounts', () => HttpResponse.json({ items: [] })),
   )
   serveHome()
 })
@@ -250,6 +251,46 @@ describe('HomePage «Ліміти»', () => {
     await user.selectOptions(select, '')
     expect(select).toHaveValue('')
     expect(JSON.parse(window.localStorage.getItem('tj.home.charts') ?? '{}')).toMatchObject({ accountId: null })
+  })
+
+  it('an archived account says so instead of «no accounts» / «no limits» (R-05)', async () => {
+    const base = homeData()
+    serveHome(homeData({ limits: null, kpis: { ...base.kpis, max_loss: null }, account_archived: true }))
+    renderWithProviders(<HomePage />)
+    expect(await screen.findByText(h.limits.archived)).toBeInTheDocument()
+    expect(screen.queryByText(h.limits.empty)).not.toBeInTheDocument()
+    expect(screen.getByText(h.kpis.maxLossArchived)).toBeInTheDocument()
+  })
+
+  it('a failed archive list never keeps a stale account choice', async () => {
+    window.localStorage.setItem('tj.home.charts', JSON.stringify({ preset: 'week', accountId: 99 }))
+    const asked: URLSearchParams[] = []
+    serveHome(homeData(), asked)
+    mockApi(
+      http.get('/api/dashboard', () => HttpResponse.json(emptyDashboard({ accounts: [dashboardAccount({ id: 1, name: 'Funded' })] }))),
+      http.get('/api/accounts', () => HttpResponse.json({ error: { code: 'internal', message: 'x' } }, { status: 500 })),
+    )
+    renderWithProviders(<HomePage />)
+    await waitFor(() => expect(asked.at(-1)?.has('account_id')).toBe(false))
+  })
+
+  it('archived accounts are viewable under «Архів» (owner decision R-05)', async () => {
+    const asked: URLSearchParams[] = []
+    serveHome(homeData(), asked)
+    mockApi(
+      http.get('/api/dashboard', () => HttpResponse.json(emptyDashboard({ accounts: [dashboardAccount({ id: 1, name: 'Funded' })] }))),
+      http.get('/api/accounts', () => HttpResponse.json({ items: [
+        { id: 1, name: 'Funded', status: 'active' },
+        { id: 7, name: 'Old challenge', status: 'archived' },
+      ] })),
+    )
+    const { user } = renderWithProviders(<HomePage />)
+    const select = await screen.findByRole('combobox', { name: h.header.account })
+    const group = within(select).getByRole('group', { name: h.header.archiveGroup })
+    expect(within(group).getAllByRole('option').map((o) => o.textContent)).toEqual(['Old challenge'])
+    await user.selectOptions(select, '7')
+    await waitFor(() => expect(asked.at(-1)?.get('account_id')).toBe('7'))
+    expect(select).toHaveValue('7')
   })
 })
 

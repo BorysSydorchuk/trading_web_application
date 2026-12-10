@@ -102,13 +102,16 @@ def test_empty_range_and_errors(client: TestClient, account: Account) -> None:
     assert missing.status_code == 404
 
 
-def test_archived_accounts_are_left_out(
+def test_archived_accounts_stay_in_the_period(
     client: TestClient, session: Session, account: Account, week: dict[str, Trade]
 ) -> None:
+    """Owner decision R-05 (2026-12-10): archiving never removes trades from a period."""
+    before = charts(client)
     account.status = "archived"
     session.commit()
 
-    assert charts(client)["trades"] == 0
+    assert charts(client) == before
+    assert charts(client, account_id=account.id)["trades"] == before["trades"]
 
 
 # --- review fixes ----------------------------------------------------------------------------

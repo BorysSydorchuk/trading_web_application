@@ -1,9 +1,10 @@
 """Home charts data (M8-14; docs/api.md "M8-14").
 
-Closed trades of non-archived accounts (one account or all). The range is Brussels dates
-``from``..``to`` inclusive. Only trades of the statistics: an M8-01 excluded trade is as if it
-did not happen (PM 2026-12-03). Rolling win rate / average R: the window reaches back before the
-range start, then shown for the range only.
+Closed trades of every account, archived included (owner decision R-05 2026-12-10: period
+statistics count archived accounts, as digests do), or of the one selected account. The range is
+Brussels dates ``from``..``to`` inclusive. Only trades of the statistics: an M8-01 excluded
+trade is as if it did not happen (PM 2026-12-03). Rolling win rate / average R: the window
+reaches back before the range start, then shown for the range only.
 Percent (owner decision 2026-12-03, `app.domain.pct_sum`): the sum of the trades' % of their
 own account's size, one account or all; the day bars add up to the range total. R: the running
 sum of the trades' R (`cum_r`, the «R» view of the hero chart).
@@ -36,7 +37,7 @@ def _midnight_utc(day: date) -> datetime:
 
 
 def _accounts(db: Session, account_id: int | None) -> list[Account]:
-    query = select(Account).where(Account.status != AccountStatus.ARCHIVED.value)
+    query = select(Account)
     if account_id is not None:
         query = query.where(Account.id == account_id)
     accounts = list(db.scalars(query))
@@ -106,9 +107,10 @@ def build(db: Session, start: date, end: date, account_id: int | None) -> schema
             {"currencies": sorted(currencies)},
         )
     sizes = {a.id: a.reference_balance for a in accounts}
+    active_sizes = [a.reference_balance for a in accounts if a.status == AccountStatus.ACTIVE.value]
     # as «Головна» KPIs: one account needs its size; with no trade, every account does
     sizeless = (account_id is not None and not ps.usable(sizes.get(account_id))) or (
-        not in_range and not all(ps.usable(s) for s in sizes.values())
+        not in_range and not all(ps.usable(s) for s in active_sizes)
     )
     cum = [None] * (len(in_range) + 1) if sizeless else ps.cumulative(in_range, sizes)
     cum_r = ps.cumulative_r(in_range)

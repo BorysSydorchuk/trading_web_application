@@ -295,10 +295,11 @@ def test_archiving_an_account_keeps_its_trades_in_past_digests(
     assert [b["account_id"] for b in metrics["by_account"]] == [small.id, big.id]
     assert metrics["trade_ids"] == sorted(t.id for t in two_trades)
     assert metrics["combined"]["metrics"]["net_pnl_pct"]["value"] == "2.0000"  # -1 + 3
-    # current views and selectors hide it
+    # current views and the default account list hide it; «Головна» shows it for viewing (R-05)
     selector = client.get("/api/accounts").json()["items"]
     assert [a["id"] for a in selector] == [big.id]
-    assert client.get("/api/home", params={"account_id": small.id}).status_code == 404
+    viewed = client.get("/api/home", params={"account_id": small.id}).json()
+    assert (viewed["account_archived"], viewed["limits"]) == (True, None)
 
 
 def test_an_archived_account_stays_in_the_norm_history(

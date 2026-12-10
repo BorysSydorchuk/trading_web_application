@@ -1,6 +1,9 @@
 """`GET /api/home` (M8-10b; docs/api.md "M8-10b - «Головна» rebuild").
 
-Accounts: one (``account_id``, any non-archived account, else 404) or every active account.
+Accounts (owner decision R-05, 2026-12-10): period statistics (today, drawdown, win rate,
+average R) count every account, archived included, as digests do; ``account_id`` may name any
+account (an archived one is viewable). Current-state blocks (limits, open positions, «До макс.
+збитку», firm alerts) only use active accounts, or the selected one unless it is archived.
 Limits and open P&L include M8-01 excluded trades (account money); the KPIs (today, drawdown,
 win rate, average R) use strategy trades only: an excluded trade is as if it did not happen
 (PM 2026-12-03). Percents use `app.domain.pct_sum`: the sum of the trades' % of their own
@@ -122,17 +125,21 @@ def _firm_alert_schema(
 
 
 def _accounts(db: Session, account_id: int | None) -> list[Account]:
+    """Statistics scope: every account (archived included) or the selected one, else 404."""
     query = select(Account).order_by(Account.id)
-    if account_id is None:
-        return list(db.scalars(query.where(Account.status == AccountStatus.ACTIVE.value)))
-    found = list(
-        db.scalars(
-            query.where(Account.id == account_id, Account.status != AccountStatus.ARCHIVED.value)
-        )
-    )
-    if not found:
+    if account_id is not None:
+        query = query.where(Account.id == account_id)
+    found = list(db.scalars(query))
+    if account_id is not None and not found:
         raise ApiError(404, "not_found", "Account not found", {"id": account_id})
     return found
+
+
+def _current(accounts: Sequence[Account], one: bool) -> list[Account]:
+    """Current-state scope: active accounts; the selected one unless it is archived."""
+    if one:
+        return [a for a in accounts if a.status != AccountStatus.ARCHIVED.value]
+    return [a for a in accounts if a.status == AccountStatus.ACTIVE.value]
 
 
 def _closed_since(db: Session, account_ids: list[int], since: datetime) -> list[hc.ChartTrade]:
@@ -398,10 +405,13 @@ def _sizes(accounts: Sequence[Account]) -> dict[int, Decimal | None]:
 
 def _known(accounts: Sequence[Account], one: bool, trades: Sequence[hc.ChartTrade]) -> bool:
     """A percent can be given: the one selected account has a size (even without trades);
-    for all accounts, with no trade, every account has one (a flat 0 % line)."""
+    for all accounts, with no trade, every active account has one (a flat 0 % line; an old
+    archived / passed / failed account without a size never blanks it, R-05)."""
     if one and accounts:
         return ps.usable(accounts[0].reference_balance)
-    return bool(trades) or all(ps.usable(a.reference_balance) for a in accounts)
+    return bool(trades) or all(
+        ps.usable(a.reference_balance) for a in accounts if a.status == AccountStatus.ACTIVE.value
+    )
 
 
 def _today(
@@ -484,6 +494,7 @@ def _drawdown(
 def _kpis(
     db: Session,
     accounts: Sequence[Account],
+    current: Sequence[Account],
     trades: Sequence[hc.ChartTrade],
     rules: RulesConfig,
     firms: FirmsConfig,
@@ -496,7 +507,7 @@ def _kpis(
         win_rate=win_rate,
         avg_r=avg_r,
         drawdown=_drawdown(accounts, trades, rules, period, one),
-        max_loss=max_loss(db, accounts, rules, firms, period.now),
+        max_loss=max_loss(db, current, rules, firms, period.now),
     )
 
 
@@ -616,7 +627,9 @@ def build_home(db: Session, now: datetime, account_id: int | None, data_dir: Pat
     ids = [a.id for a in accounts]
     since = min(period.midnight(period.month), period.midnight(period.monday))
     trades = _closed_since(db, ids, since)
-    opened = _open_trades(db, accounts)
+    one = account_id is not None
+    live_accounts = _current(accounts, one)
+    opened = _open_trades(db, live_accounts)
     path = snapshot.snapshot_path(data_dir)
     live = snapshot.read_snapshot(path) if opened else {}
     current = _current_snapshot_accounts(db, path, {a.id for _, a in opened})
@@ -630,15 +643,15 @@ def build_home(db: Session, now: datetime, account_id: int | None, data_dir: Pat
         )
         for t, a in opened
     ]
-    one = account_id is not None
     return schemas.Home(
         now=now,
         timezone=rules.timezone,
         session=_session(rules, now),
         bias_today=_bias_today(db, rules, period),
-        limits=_limits(db, accounts, trades, opened, rules, firms, period),
-        kpis=_kpis(db, accounts, trades, rules, firms, period, one),
+        limits=_limits(db, live_accounts, trades, opened, rules, firms, period),
+        kpis=_kpis(db, accounts, live_accounts, trades, rules, firms, period, one),
         open_positions=positions,
+        account_archived=one and not live_accounts,
         open_totals=_open_totals(
             positions,
             {a.currency for _, a in opened},
