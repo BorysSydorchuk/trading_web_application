@@ -1167,3 +1167,14 @@ Grounding check (backend; a failure gets one more call): every number in the tex
   model: string | null, created_at }
 ```
 Stored in `digests.ai_review` (JSONB, migration). `ai_summary` (old text) stays and is shown only while `ai_review` is null; `ai_summary_stale_at` also marks `ai_review` stale. The next period's insights measure `next_focus.definition` (trades matching it: count and sum R vs the baseline): sum R higher by > 0.1 → покращилось, lower by > 0.1 → гірше, else без змін; no trades of the focus group → без угод; a dimension that no longer exists, or group trades without R → не виміряно. The model input carries the journal texts of at most 20 cited trades (priority: ranked findings, violation types, last focus; 1200 chars per text); claims may cite any evidence id. The stale mark is cleared by a new review only when it predates the request (a recompute during the AI call keeps it). The old `POST /api/digests/{id}/ai-summary` stays for API compatibility but the UI no longer calls it (BACKLOG: remove).
+
+## 2026-12-10 — Home degrades per block; max-loss near + banner limits (architecture review R-01, R-03, F-01)
+
+- `GET /api/home` never answers 409 `mixed_currency`. When today's counted trades are in more than one
+  currency, `kpis.today.pnl` and every `kpis.today.series[].cum_pnl` are `null`; `%` and R stay. Limits,
+  firm alerts, max loss and open positions are unaffected (`open_totals.pnl` was already `null` then).
+- `kpis.max_loss` gains `near` (bool: `pct <= warn_pct`) and `warn_pct` (`"1.0000"`, the backend firm alert
+  threshold `FIRM_ALERT_ROOM_PCT`). The UI colours by `near` / `warn_pct`; its own 2 % is gone.
+- `GET /api/dashboard` `stop.firm_max_loss` uses the same effective max loss as Home «До макс. збитку»:
+  firms.yaml, else the account's Settings value (FundedNext 8 %), else rules.yaml `account_limits`.
+  `stop.firm_day` still needs a firms.yaml entry (no firm daily floor otherwise).

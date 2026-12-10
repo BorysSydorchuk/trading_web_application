@@ -20,6 +20,7 @@ from sqlalchemy.orm import Session
 
 from app.config_files.firms import FirmsConfig
 from app.config_files.rules import RulesConfig
+from app.domain import firm_rules as fr
 from app.domain import home as dh
 from app.models import Account, Trade
 from app.schemas import home as schemas
@@ -86,13 +87,16 @@ def _account_kpi(
 ) -> schemas.MaxLossKpi:
     equity, source = _equity_now(account, size, history, now)
     points = dh.max_loss_series(size, limit, history.first_open or now, history.closed, now, equity)
+    pct = dh.max_loss_distance(equity, size, limit)
     return schemas.MaxLossKpi(
         account_id=account.id,
         account_name=account.name,
-        pct=dh.max_loss_distance(equity, size, limit),
+        pct=pct,
         limit_pct=limit,
         equity=equity,
         equity_source=source,
+        near=pct <= fr.FIRM_ALERT_ROOM_PCT,
+        warn_pct=fr.FIRM_ALERT_ROOM_PCT,
         series=[schemas.PctPoint(time=p.time, pct=p.pct) for p in points],
     )
 

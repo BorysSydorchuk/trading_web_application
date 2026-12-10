@@ -630,11 +630,18 @@ describe('HomePage «До макс. збитку» KPI', () => {
     expect(screen.queryByRole('button', { name: /^Просідання/ })).not.toBeInTheDocument()
   })
 
-  it('near the floor the value is in the loss colour; without MT5 equity a muted note says so', async () => {
-    serveHome(homeData({ kpis: { ...homeData().kpis, max_loss: homeMaxLoss({ pct: '1.5000', equity_source: 'balance' }) } }))
+  it('1.5 % from the floor is not near (API near=false, threshold 1 %): ink, not the loss colour', async () => {
+    serveHome(homeData({ kpis: { ...homeData().kpis, max_loss: homeMaxLoss({ pct: '1.5000', near: false }) } }))
+    renderWithProviders(<HomePage />)
+    const kpi = await card()
+    expect(within(kpi).getByText('1.5%')).not.toHaveClass('text-loss')
+  })
+
+  it('near the floor (API near) the value is in the loss colour; without MT5 equity a muted note says so', async () => {
+    serveHome(homeData({ kpis: { ...homeData().kpis, max_loss: homeMaxLoss({ pct: '0.8000', near: true, equity_source: 'balance' }) } }))
     const { user } = renderWithProviders(<HomePage />)
     const kpi = await card()
-    expect(within(kpi).getByText('1.5%')).toHaveClass('text-loss')
+    expect(within(kpi).getByText('0.8%')).toHaveClass('text-loss')
     expect(within(kpi).getByTestId('kpi-no-floating')).toHaveTextContent(h.kpis.maxLossNoFloating)
     expect(within(kpi).getByTestId('kpi-no-floating')).toHaveClass('text-ink-muted')
     await user.click(kpi)

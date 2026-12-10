@@ -77,6 +77,7 @@ function ViewChart({ view }: { view: HeroView }) {
       format={view.format}
       ariaLabel={t.chartLabel(view.title, view.format(first.raw), view.format(last.raw), view.format(min.raw))}
       zeroLabel={view.kind === 'max_loss' ? t.maxLossLimitLine : undefined}
+      warnPct={view.warnPct}
     />
   )
 }

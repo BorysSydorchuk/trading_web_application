@@ -64,7 +64,7 @@ function maxLossItem(m: HomeKpis['max_loss']): KpiItem {
     metric: 'max_loss',
     label: t.maxLoss,
     value: formatPct(m.pct, 'overview'),
-    tone: maxLossTone(m.pct),
+    tone: maxLossTone(m.near),
     series: numbers(m.series.map((p) => p.pct)),
     caption: (
       <>

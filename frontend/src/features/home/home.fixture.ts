@@ -63,6 +63,8 @@ export function homeMaxLoss(overrides: Partial<HomeMaxLoss> = {}): HomeMaxLoss {
     limit_pct: '-10.0000',
     equity: '10056.25',
     equity_source: 'mt5',
+    near: false,
+    warn_pct: '1.0000',
     series: pctSeries(['10.0000', '10.2000', '9.8000', '10.5625']),
     ...overrides,
   }

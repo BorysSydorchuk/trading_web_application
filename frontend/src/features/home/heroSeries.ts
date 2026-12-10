@@ -6,7 +6,6 @@ import { decimalSign } from '@/lib/decimal'
 import { formatPct, formatR } from '@/lib/displayFormat'
 import { addDays, brusselsToday } from '@/lib/time'
 import { type AxisCandidate, dateCandidates, pointCandidates } from './axisLabels'
-import { MAX_LOSS_WARN_PCT } from './chartMath'
 import { brusselsDayMonth, brusselsHourMinute, brusselsMonth } from './dates'
 import type { ChartKind, ChartPoint } from './HeroChart'
 import type { HeroUnit } from './heroUnit'
@@ -36,6 +35,8 @@ export interface HeroView {
   format: (value: string) => string
   /** Shown instead of the chart when there are no points. */
   empty: string
+  /** max_loss: values at or below this are near the floor (loss colour); from the API (`warn_pct`). */
+  warnPct?: number
 }
 
 export const signTone = (value: string | null): ValueTone => {
@@ -80,12 +81,8 @@ function dataFromNote(charts: HomeCharts | undefined): string {
   return t.dataFrom(brusselsDayMonth(firstTrade))
 }
 
-/** Room to the max-loss floor: loss colour near the limit (<= 2 %), otherwise ink. */
-export function maxLossTone(pct: string | null): 'loss' | 'neutral' {
-  if (pct === null) return 'neutral'
-  const value = Number(pct)
-  return Number.isFinite(value) && value <= MAX_LOSS_WARN_PCT ? 'loss' : 'neutral'
-}
+/** Room to the max-loss floor: loss colour when the API says it is near (F-01: <= 1 %), otherwise ink. */
+export const maxLossTone = (near: boolean): 'loss' | 'neutral' => (near ? 'loss' : 'neutral')
 
 /** The floor as a negative percent («−10%») whatever sign the API sends. */
 export const maxLossLimit = (limitPct: string) => formatPct(`-${limitPct.replace(/^[+-]/, '')}`, 'overview', { signed: true })
@@ -144,7 +141,7 @@ function maxLossView({ kpis }: HomeData): HeroView {
   return {
     title: t.maxLossTitle(m.account_name),
     total: m.pct === null ? uk.common.empty : pct(m.pct),
-    totalTone: maxLossTone(m.pct),
+    totalTone: maxLossTone(m.near),
     sub,
     kind: 'max_loss',
     points: toPoints(m.series.map((p) => p.pct)),
@@ -152,6 +149,7 @@ function maxLossView({ kpis }: HomeData): HeroView {
     note: '',
     format: pct,
     empty: t.maxLossEmpty,
+    warnPct: Number(m.warn_pct),
   }
 }
 

@@ -87,7 +87,7 @@ class AccountLimitsOut(BaseModel):
 
 class CumPoint(BaseModel):
     time: UtcDatetime
-    cum_pnl: Money
+    cum_pnl: Money | None  # None: the day's trades are in more than one currency
     cum_pct: Pct | None  # running sum of the trade % (app.domain.pct_sum)
     cum_r: Pct  # running sum of the trade R (a trade without R adds 0)
 
@@ -103,7 +103,7 @@ class PctPoint(BaseModel):
 
 
 class TodayKpi(BaseModel):
-    pnl: Money
+    pnl: Money | None  # None: the day's trades are in more than one currency (no 409)
     pct: Pct | None
     total_r: Pct | None  # sum of R of the trades with one
     trades: int
@@ -136,6 +136,9 @@ class MaxLossKpi(BaseModel):
     limit_pct: Pct
     equity: Money
     equity_source: EquitySource
+    # pct <= warn_pct (FIRM_ALERT_ROOM_PCT, 1 % of the size): shown in the loss colour (F-01)
+    near: bool
+    warn_pct: Pct
     series: list[PctPoint]
 
 

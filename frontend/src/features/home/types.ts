@@ -84,7 +84,8 @@ export interface FirmDay {
 
 export interface HomeKpis {
   /** pct / cum_pct: sum of the trades' % of their own account; total_r / cum_r: sum of R. */
-  today: { pnl: string; pct: string | null; total_r: string | null; trades: number; series: { time: string; cum_pnl: string; cum_pct: string | null; cum_r: string }[] }
+  /** pnl / cum_pnl null: the day's trades are in more than one currency (never added). */
+  today: { pnl: string | null; pct: string | null; total_r: string | null; trades: number; series: { time: string; cum_pnl: string | null; cum_pct: string | null; cum_r: string }[] }
   /** No strategy trades: value null, n 0, series []. */
   win_rate: { value: string | null; n: number; window: number; series: { time: string; value: string }[] }
   avg_r: { value: string | null; n: number; window: number; series: { time: string; value: string }[] }
@@ -104,6 +105,9 @@ export interface HomeMaxLoss {
   limit_pct: string
   equity: string | null
   equity_source: EquitySource
+  /** pct <= warn_pct (the backend firm alert threshold, 1 % of the size): shown in the loss colour. */
+  near: boolean
+  warn_pct: string
   series: { time: string; pct: string }[]
 }
 

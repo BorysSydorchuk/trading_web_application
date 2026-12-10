@@ -36,9 +36,6 @@ export function evenIndices(length: number, count: number): number[] {
   return Array.from({ length: count }, (_, i) => Math.round(i * step))
 }
 
-/** «До макс. збитку» at or below this many percent of the account size shows in the loss colour. */
-export const MAX_LOSS_WARN_PCT = 2
-
 export interface Grid {
   low: number
   high: number

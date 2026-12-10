@@ -409,7 +409,9 @@ def _today(
 ) -> schemas.TodayKpi:
     midnight = period.midnight(period.today)
     today = [t for t in hc.counted(trades) if t.close_time >= midnight]
-    pnl = sum((t.net_pnl for t in today), Decimal(0))
+    # Architecture review R-01: never add USD and EUR; the money sum is null, % and R stay.
+    one_currency = len(_currencies(accounts, today)) <= 1
+    pnl = sum((t.net_pnl for t in today), Decimal(0)) if one_currency else None
     cum = (
         ps.cumulative(today, _sizes(accounts))
         if _known(accounts, one, today)
@@ -422,7 +424,9 @@ def _today(
         total_r=ps.total_r(today),
         trades=len(today),
         series=[
-            schemas.CumPoint(time=p.time, cum_pnl=p.cum_pnl, cum_pct=pct, cum_r=r)
+            schemas.CumPoint(
+                time=p.time, cum_pnl=p.cum_pnl if one_currency else None, cum_pct=pct, cum_r=r
+            )
             for p, pct, r in zip(hc.equity(today, period.today), cum, cum_r, strict=True)
         ],
     )
@@ -594,17 +598,10 @@ def _open_totals(
     )
 
 
-def _check_currency(accounts: Sequence[Account], trades: Sequence[hc.ChartTrade]) -> None:
-    """Never add closed P&L in USD and EUR together (409 like the digest and Home charts)."""
+def _currencies(accounts: Sequence[Account], trades: Sequence[hc.ChartTrade]) -> set[str]:
+    """Currencies of the accounts with one of ``trades``."""
     used = {t.account_id for t in trades}
-    currencies = {a.currency for a in accounts if a.id in used}
-    if len(currencies) > 1:
-        raise ApiError(
-            409,
-            "mixed_currency",
-            "The accounts have trades in more than one currency",
-            {"currencies": sorted(currencies)},
-        )
+    return {a.currency for a in accounts if a.id in used}
 
 
 # --- endpoint --------------------------------------------------------------------------------
@@ -620,7 +617,6 @@ def build_home(db: Session, now: datetime, account_id: int | None, data_dir: Pat
     since = min(period.midnight(period.month), period.midnight(period.monday))
     trades = _closed_since(db, ids, since)
     opened = _open_trades(db, accounts)
-    _check_currency(accounts, hc.counted(trades))  # as the charts: % never adds currencies
     path = snapshot.snapshot_path(data_dir)
     live = snapshot.read_snapshot(path) if opened else {}
     current = _current_snapshot_accounts(db, path, {a.id for _, a in opened})

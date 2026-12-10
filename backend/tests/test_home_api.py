@@ -311,18 +311,33 @@ def test_broken_rules_yaml_is_a_config_error(client: TestClient, broken_rules: N
     assert response.json()["error"]["code"] == "config_error"
 
 
-def test_mixed_currencies_are_409(client: TestClient, session: Session, alpha: Account) -> None:
+def test_mixed_currencies_degrade_only_the_money_sums(
+    client: TestClient, session: Session, alpha: Account
+) -> None:
+    """Architecture review R-01: USD + EUR trades never fail the whole page (limits, firm
+    alerts and open positions stay); only the money sums that would add currencies are null,
+    the % and R stay."""
     euro = add_account(session, "Euro", 2, reference_balance=D("10000.00"))
     euro.currency = "EUR"
     session.commit()
     closed(session, alpha, TODAY, "10.00")
-    closed(session, euro, TODAY, "10.00")
+    closed(session, euro, TODAY, "20.00")
+    open_position(session, alpha)
 
     response = client.get("/api/home")
 
-    assert response.status_code == 409
-    assert response.json()["error"]["code"] == "mixed_currency"
-    assert client.get("/api/home", params={"account_id": euro.id}).status_code == 200
+    assert response.status_code == 200
+    data = response.json()
+    today = data["kpis"]["today"]
+    assert today["pnl"] is None
+    assert all(point["cum_pnl"] is None for point in today["series"])
+    assert today["trades"] == 2
+    assert today["pct"] is not None
+    assert data["limits"] is not None
+    assert len(data["open_positions"]) == 1
+    assert data["kpis"]["max_loss"] is not None
+    single = home(client, account_id=euro.id)["kpis"]["today"]
+    assert single["pnl"] == "20.00"
 
 
 # --- KPIs ------------------------------------------------------------------------------------
@@ -750,6 +765,8 @@ def test_max_loss_from_a_fresh_mt5_equity(
         "limit_pct": "-10.0000",
         "equity": "10056.25",
         "equity_source": "mt5",
+        "near": False,
+        "warn_pct": "1.0000",
         "series": [
             {"time": "2026-10-20T08:30:00Z", "pct": "10.0000"},
             {"time": "2026-10-20T09:00:00Z", "pct": "10.5625"},
@@ -875,3 +892,24 @@ def test_drawdown_ignores_an_excluded_trade(
 
     assert drawdown["pct"] == "0.0000"
     assert [p["pct"] for p in drawdown["series"]] == ["0.0000", "0.0000", "0.0000"]
+
+
+@pytest.mark.parametrize(
+    ("equity", "near"), [("9050.00", True), ("9100.00", True), ("9100.01", False)]
+)
+def test_max_loss_near_at_1_pct_of_the_size(
+    client: TestClient, session: Session, equity: str, near: bool
+) -> None:
+    """F-01: «До макс. збитку» is near (loss colour) at <= 1 % of the size, the backend firm
+    alert threshold; the UI no longer has its own 2 %."""
+    account = add_account(session, "Near", 7, reference_balance=D("10000.00"))
+    account.max_drawdown_pct = D("10.00")
+    account.equity = D(equity)
+    account.balance = D(equity)
+    account.balance_synced_at = utc_now()
+    session.commit()
+
+    kpi = home(client, account_id=account.id)["kpis"]["max_loss"]
+
+    assert kpi["warn_pct"] == "1.0000"
+    assert kpi["near"] is near
