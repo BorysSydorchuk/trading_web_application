@@ -25,7 +25,6 @@ D = Decimal
 # Strategy view (excluded trades left out): (% , R) per account, hand-computed.
 STRATEGY = {"A": (D("0.5"), D("0.5")), "B": (D("0.5"), D("1.0")), "C": (D("0.5"), D("0.5"))}
 ARCHIVED_D = (D("-1.0"), D("-1.0"))
-ACTIVE_TOTAL = (D("1.5"), D("2.0"))  # A + B + C
 ALL_TOTAL = (D("0.5"), D("1.0"))  # A + B + C + archived D
 # Money view (excluded trades count): week % per account, hand-computed.
 MONEY_WEEK = {"A": D("-1.5"), "B": D("0.5"), "C": D("0.3")}
@@ -127,13 +126,13 @@ def test_home_week_bar_is_the_journal_sum_with_excluded_trades(
     assert journal_sums(journal(client), account.id, strategy=False)[0] == MONEY_WEEK[name]
 
 
-def test_active_accounts_total_on_home_charts(client: TestClient, gold: g.Golden) -> None:
+def test_all_accounts_total_on_home_charts(client: TestClient, gold: g.Golden) -> None:
     chart = charts(client)
 
-    assert (D(chart["total_pct"]), D(chart["total_r"])) == ACTIVE_TOTAL
-    assert chart["trades"] == 6  # A 2, B 3 (one breakeven without R), C 1; excluded and D out
+    assert (D(chart["total_pct"]), D(chart["total_r"])) == ALL_TOTAL
+    assert chart["trades"] == 7  # A 2, B 3 (one breakeven without R), C 1, archived D 1
     last = chart["equity"][-1]
-    assert (D(last["cum_pct"]), D(last["cum_r"])) == ACTIVE_TOTAL
+    assert (D(last["cum_pct"]), D(last["cum_r"])) == ALL_TOTAL
 
 
 def test_digest_combined_equals_its_accounts_and_the_list_row(
@@ -171,18 +170,10 @@ def test_digest_money_line_is_every_trade_of_every_account(
     assert digest["metrics"]["excluded"]["trades"] == 2
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason=(
-        "Architecture review R-05 (PM question 3, open): «all accounts» on Home/charts = active "
-        "accounts, in digests = every account incl. archived. Archived D traded this week, so "
-        "Home shows +1.5 % / +2.0R and the digest +0.5 % / +1.0R. Remove the mark once decided."
-    ),
-)
 def test_home_charts_and_digest_agree_on_all_accounts(
     client: TestClient, gold: g.Golden, digest: dict[str, Any]
 ) -> None:
+    """Owner decision R-05 (2026-12-10): period statistics count archived accounts everywhere."""
     chart = charts(client)
     combined = digest["metrics"]["combined"]["metrics"]
 
@@ -193,16 +184,17 @@ def test_home_charts_and_digest_agree_on_all_accounts(
 
 
 def test_archived_account_and_open_positions(client: TestClient, gold: g.Golden) -> None:
+    """Archived D is viewable on its own (same numbers as its digest block) but never in the
+    current-state blocks: no limits, no «До макс. збитку», no open positions (R-05)."""
     archived = gold.accounts["D"].id
-    assert client.get("/api/home", params={"account_id": archived}).status_code == 404
-    assert (
-        client.get(
-            "/api/dashboard/charts",
-            params={"from": g.WEEK_FROM, "to": g.WEEK_TO, "account_id": archived},
-        ).status_code
-        == 404
-    )
+    alone = ok(client.get("/api/home", params={"account_id": archived}))
+    chart = charts(client, archived)
+    assert (D(chart["total_pct"]), D(chart["total_r"])) == ARCHIVED_D
+    assert alone["limits"] is None
+    assert alone["kpis"]["max_loss"] is None
+    assert archived not in {p["account_id"] for p in alone["open_positions"]}
     home = ok(client.get("/api/home"))
+    assert home["limits"]["account_id"] != archived
     opened = {p["trade_id"] for p in home["open_positions"]}
 
     assert opened == {gold.trades["a_open"].id, gold.trades["c_open"].id}

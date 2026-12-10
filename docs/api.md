@@ -1200,3 +1200,12 @@ Stored in `digests.ai_review` (JSONB, migration). `ai_summary` (old text) stays 
   `ai_summary_stale_at` is set and the UI says «Підсумок застарів: дані змінено …»; «Оновити» (owner click)
   makes a new review.
 
+## 2026-12-10 — Archived accounts in period statistics (owner decision R-05)
+
+- `GET /api/home` and `GET /api/dashboard/charts`: without `account_id` the period statistics (KPIs today / drawdown /
+  win rate / average R, equity, daily P&L, rolling) count every account, archived included (as digests always did).
+  `account_id` may name an archived account (viewing; was 404); unknown ids stay 404.
+- Current-state parts of `/api/home` use active accounts only (or the selected account unless archived): `limits`
+  and `kpis.max_loss` are null for an archived account; `open_positions` never lists an archived account.
+  Supersedes the "archived -> 404" / "all accounts = active ones" lines of M8-10b and M8-14.
+

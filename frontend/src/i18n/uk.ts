@@ -1265,6 +1265,7 @@ export const uk = {
       loadError: 'Не вдалося оновити стан дня.',
       account: 'Рахунок для «Головної»',
       allAccounts: 'Усі рахунки',
+      archiveGroup: 'Архів',
     },
     hero: {
       label: 'Крива P&L',

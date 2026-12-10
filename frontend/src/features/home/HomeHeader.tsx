@@ -40,7 +40,7 @@ export interface HomeAccountOption {
 }
 
 /** Account scope of the whole page, styled as a header chip (shown with more than one account). */
-function AccountChip({ accounts, accountId, onAccount }: { accounts: readonly HomeAccountOption[]; accountId: number | null; onAccount: (id: number | null) => void }) {
+function AccountChip({ accounts, archived, accountId, onAccount }: { accounts: readonly HomeAccountOption[]; archived: readonly HomeAccountOption[]; accountId: number | null; onAccount: (id: number | null) => void }) {
   const id = useId()
   return (
     <>
@@ -60,6 +60,15 @@ function AccountChip({ accounts, accountId, onAccount }: { accounts: readonly Ho
             {a.name}
           </option>
         ))}
+        {archived.length > 0 && (
+          <optgroup label={h.archiveGroup}>
+            {archived.map((a) => (
+              <option key={a.id} value={a.id}>
+                {a.name}
+              </option>
+            ))}
+          </optgroup>
+        )}
       </NativeSelect>
     </>
   )
@@ -70,15 +79,17 @@ export interface HomeHeaderProps {
   now: string
   session: HomeSession | null
   bias: HomeBiasToday | null
-  /** Active accounts; the account chip is shown with more than one. */
+  /** Active accounts; the account chip is shown with more than one account in all. */
   accounts: readonly HomeAccountOption[]
+  /** Archived accounts, viewable under «Архів» (owner decision R-05, 2026-12-10). */
+  archived?: readonly HomeAccountOption[]
   /** null = all accounts. Scopes the hero chart, KPIs, limits and bottom charts (not open positions). */
   accountId: number | null
   onAccount: (accountId: number | null) => void
 }
 
 /** Date · time (Brussels), account chip, session chip, today's London bias, «+ Біас NY», «Калькулятор». */
-export function HomeHeader({ now, session, bias, accounts, accountId, onAccount }: HomeHeaderProps) {
+export function HomeHeader({ now, session, bias, accounts, archived = [], accountId, onAccount }: HomeHeaderProps) {
   const sessionName = session ? h.sessions[session.key] : null
   return (
     <header className="flex flex-wrap items-center justify-between gap-3.5">
@@ -87,7 +98,7 @@ export function HomeHeader({ now, session, bias, accounts, accountId, onAccount 
         <h1 className="type-page-title mt-1">{uk.home.title}</h1>
       </div>
       <nav aria-label={h.chips} className="flex flex-wrap items-center gap-2">
-        {accounts.length > 1 && <AccountChip accounts={accounts} accountId={accountId} onAccount={onAccount} />}
+        {accounts.length + archived.length > 1 && <AccountChip accounts={accounts} archived={archived} accountId={accountId} onAccount={onAccount} />}
         {session && sessionName && (
           <HeaderChip tone={session.entries_allowed ? 'profit' : 'neutral'} dot>
             {h.session(sessionName, session.entries_allowed ? h.entriesAllowed : h.entriesForbidden)}

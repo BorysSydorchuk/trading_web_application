@@ -1,8 +1,8 @@
 """M8-10b ``GET /api/home`` (docs/api.md "M8-10b - «Головна» rebuild").
 
-Pinned here (also in docs/api.md / DECISIONS): ``account_id`` may name any non-archived
-account (archived / unknown -> 404); all accounts = active ones. Session is ``outside`` on
-non-trading days (rules.yaml sync.trading_days). ``pre_ny_missing`` only Mon-Fri.
+Pinned here (also in docs/api.md / DECISIONS): ``account_id`` may name any non-archived account
+(unknown -> 404); period stats count every account, archived included (R-05). Session is
+``outside`` on non-trading days (rules.yaml sync.trading_days). ``pre_ny_missing`` only Mon-Fri.
 ``price_time`` stays set for a stale snapshot entry (the «дані застаріли HH:MM» note).
 """
 
@@ -273,13 +273,32 @@ def test_no_accounts_means_no_limits(client: TestClient) -> None:
     }
 
 
-def test_unknown_or_archived_account_is_404(client: TestClient, session: Session) -> None:
-    old = add_account(session, "Old", 3, status=AccountStatus.ARCHIVED.value)
+def test_unknown_account_is_404(client: TestClient) -> None:
+    response = client.get("/api/home", params={"account_id": 999})
 
-    for account_id in (old.id, 999):
-        response = client.get("/api/home", params={"account_id": account_id})
-        assert response.status_code == 404
-        assert response.json()["error"]["code"] == "not_found"
+    assert response.status_code == 404
+    assert response.json()["error"]["code"] == "not_found"
+
+
+def test_archived_account_counts_in_period_stats_not_in_current_state(
+    client: TestClient, session: Session, alpha: Account
+) -> None:
+    """Owner decision R-05 (2026-12-10): archive hides an account from current-state blocks
+    only; its trades stay in every period statistic, and it stays viewable on its own."""
+    old = add_account(session, "Old", 3, status=AccountStatus.ARCHIVED.value)
+    old.reference_balance = Decimal("10000.00")
+    session.commit()
+    closed(session, old, NOW - timedelta(minutes=30), "100.00", r_multiple=Decimal("1.0"))
+
+    everyone = home(client)
+    alone = home(client, account_id=old.id)
+
+    assert everyone["kpis"]["today"]["trades"] == 1
+    assert Decimal(everyone["kpis"]["today"]["total_r"]) == Decimal("1.0")
+    assert alone["kpis"]["today"]["trades"] == 1
+    assert alone["limits"] is None
+    assert alone["kpis"]["max_loss"] is None
+    assert everyone["limits"]["account_id"] == alpha.id  # current state: active only
 
 
 @pytest.fixture
