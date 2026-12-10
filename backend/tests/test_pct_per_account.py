@@ -155,6 +155,7 @@ def _legacy(session: Session, digest_id: int) -> None:
     session.commit()
 
 
+@pytest.mark.usefixtures("frozen_digests")
 def test_an_old_snapshot_never_shows_its_size_weighted_percent(
     client: TestClient, session: Session, two_trades: tuple[Trade, Trade]
 ) -> None:
@@ -185,6 +186,7 @@ def test_an_old_snapshot_never_shows_its_size_weighted_percent(
     assert again["metrics"]["combined"]["metrics"]["net_pnl_pct"]["value"] == "2.0000"
 
 
+@pytest.mark.usefixtures("frozen_digests")
 def test_an_old_one_account_snapshot_keeps_its_percent(
     client: TestClient, session: Session, pair: tuple[Account, Account]
 ) -> None:
@@ -212,6 +214,7 @@ def _equal_weighted(session: Session, digest_id: int) -> None:
     session.commit()
 
 
+@pytest.mark.usefixtures("frozen_digests")
 def test_an_equal_weighted_snapshot_never_shows_its_average(
     client: TestClient, session: Session, two_trades: tuple[Trade, Trade]
 ) -> None:
@@ -242,6 +245,7 @@ def test_an_equal_weighted_snapshot_never_shows_its_average(
     assert again["metrics"]["account_pct"] == {"accounts": 2, "sum_pct": "2.0000"}
 
 
+@pytest.mark.usefixtures("frozen_digests")
 def test_an_equal_weighted_one_account_snapshot_keeps_its_percent(
     client: TestClient, session: Session, pair: tuple[Account, Account]
 ) -> None:

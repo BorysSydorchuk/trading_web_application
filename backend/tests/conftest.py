@@ -336,3 +336,12 @@ def app(db_engine: Engine) -> Iterator[FastAPI]:
 def client(app: FastAPI) -> Iterator[TestClient]:
     with TestClient(app, base_url="http://127.0.0.1", raise_server_exceptions=False) as test_client:
         yield test_client
+
+
+@pytest.fixture
+def frozen_digests(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Saved digests keep their stored snapshot on open (live numbers off): for tests of how
+    an old-format snapshot is shown, which still happens when a live recompute fails."""
+    from app.services import digests
+
+    monkeypatch.setattr(digests, "refresh", lambda *_a, **_k: False)
