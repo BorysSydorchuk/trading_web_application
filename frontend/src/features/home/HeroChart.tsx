@@ -2,7 +2,7 @@ import { useId, useLayoutEffect, useRef, useState } from 'react'
 import { cn } from '@/lib/utils'
 import { type AxisCandidate, type LabelAlign, spacedAxisLabels } from './axisLabels'
 import { spacedValueLabels, type ValueLabelKind } from './valueLabels'
-import { MAX_LOSS_WARN_PCT, minIndex, niceGrid, scale, valueLabelIndices } from './chartMath'
+import { minIndex, niceGrid, scale, valueLabelIndices } from './chartMath'
 
 /** money: P&L curves; rate: win rate; r: average R; max_loss: room to the max-loss floor (the 0 line). */
 export type ChartKind = 'money' | 'rate' | 'r' | 'max_loss'
@@ -23,6 +23,8 @@ export interface HeroChartProps {
   ariaLabel: string
   /** Text of the 0 grid line (max_loss: «ліміт»); the 0 line is always on that chart. */
   zeroLabel?: string
+  /** max_loss: values at or below this are near the floor (loss colour); from the API. */
+  warnPct?: number
 }
 
 // Plot box of the mockup (viewBox 700 x 250, stretched to the card width).
@@ -78,19 +80,21 @@ const LINE_END: Record<ChartKind, string> = {
   max_loss: 'var(--tj-accent-text)',
 }
 
+const isNear = (value: number, warnPct: number | undefined) => warnPct !== undefined && Number.isFinite(warnPct) && value <= warnPct
+
 /** Colour of a value label: P&L-like values by sign, the win rate in accent (never green/red). */
-function labelTone(kind: ChartKind, value: number): string {
+function labelTone(kind: ChartKind, value: number, warnPct: number | undefined): string {
   if (kind === 'rate') return 'text-lavender'
-  if (kind === 'max_loss') return value <= MAX_LOSS_WARN_PCT ? 'text-loss' : 'text-ink'
+  if (kind === 'max_loss') return isNear(value, warnPct) ? 'text-loss' : 'text-ink'
   if (value < 0) return 'text-loss'
   if (value > 0) return 'text-profit'
   return 'text-ink'
 }
 
 /** The last point's dot: P&L-like values green, max-loss room red near the floor, else accent. */
-function lastDot(kind: ChartKind, value: number): string {
+function lastDot(kind: ChartKind, value: number, warnPct: number | undefined): string {
   if (kind !== 'max_loss') return 'bg-profit-strong'
-  return value <= MAX_LOSS_WARN_PCT ? 'bg-loss-strong' : 'bg-lavender-mid'
+  return isNear(value, warnPct) ? 'bg-loss-strong' : 'bg-lavender-mid'
 }
 
 /**
@@ -99,7 +103,7 @@ function lastDot(kind: ChartKind, value: number): string {
  * (loss colour when negative), the last value is a pill. Labels are HTML over the stretched SVG so
  * text is not distorted; the SVG carries the accessible summary.
  */
-export function HeroChart({ points, xLabels, kind, format, ariaLabel, zeroLabel }: HeroChartProps) {
+export function HeroChart({ points, xLabels, kind, format, ariaLabel, zeroLabel, warnPct }: HeroChartProps) {
   const id = useId()
   const [box, width] = useWidth<HTMLDivElement>()
   const axis = spacedAxisLabels(xLabels, points.length, ((X1 - X0) / VIEW_W) * width)
@@ -192,7 +196,7 @@ export function HeroChart({ points, xLabels, kind, format, ariaLabel, zeroLabel 
                 className={cn(
                   'absolute -translate-1/2 rounded-full border-surface',
                   isLast ? 'size-3.5 border-[3px] shadow-[0_0_0_1px_var(--tj-border)]' : 'size-2 border-2',
-                  isLast ? lastDot(kind, point.value) : isMin && point.value < 0 ? 'bg-loss-strong' : 'bg-lavender-mid',
+                  isLast ? lastDot(kind, point.value, warnPct) : isMin && point.value < 0 ? 'bg-loss-strong' : 'bg-lavender-mid',
                 )}
                 style={position}
               />
@@ -204,7 +208,7 @@ export function HeroChart({ points, xLabels, kind, format, ariaLabel, zeroLabel 
                   isLast
                     ? 'ml-[-10px] rounded-[10px] border border-line bg-surface px-2 py-0.5 text-[13px] font-semibold'
                     : 'rounded-md bg-surface/75 px-1 text-[11px] font-semibold',
-                  isLast || (isMin && point.value < 0) ? labelTone(kind, point.value) : 'text-ink',
+                  isLast || (isMin && point.value < 0) ? labelTone(kind, point.value, warnPct) : 'text-ink',
                 )}
                 style={{ ...position, transform: `translate(${isLast ? '-100%' : '-50%'}, ${isMin ? '10px' : 'calc(-100% - 10px)'})` }}
               >

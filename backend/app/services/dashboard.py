@@ -160,13 +160,13 @@ def _firm_flags(
     db: Session, accounts: Sequence[Account], rules: RulesConfig, firms: FirmsConfig, now: datetime
 ) -> tuple[bool, bool]:
     """(some account breached its firm daily floor, some account at/below its static max-loss
-    floor). Only accounts with a firms.yaml entry count; stops looking once a flag is set."""
+    floor). The max-loss floor comes from the same effective rules as Home «До макс. збитку»:
+    firms.yaml, else the account's Settings values (FundedNext 8 %), else rules.yaml
+    (architecture review R-03); the daily floor exists only with a firms.yaml entry."""
     day = False
     candidates: list[tuple[Account, Decimal, Decimal]] = []
     for account in accounts:
         effective = account_firm_rules(account, rules, firms)
-        if effective.source != "firm":
-            continue
         if not day:
             firm_day = firm_day_of(db, account, effective, now)
             day = firm_day is not None and firm_day.breached

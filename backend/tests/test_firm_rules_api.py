@@ -562,16 +562,39 @@ def test_dashboard_static_floor_does_not_move_after_profit(
     assert stop(client)["firm_max_loss"] is False
 
 
-def test_dashboard_firm_flags_ignore_fundednext_accounts(
-    client: TestClient, session: Session
+@pytest.mark.parametrize(("equity", "flagged"), [("9200.00", True), ("9201.00", False)])
+def test_dashboard_max_loss_banner_uses_the_settings_limit(
+    client: TestClient, session: Session, equity: str, flagged: bool
 ) -> None:
+    """Architecture review R-03: a FundedNext account (no firms.yaml entry) with 8 % max loss
+    in Settings raises the banner at its static floor, like Home «До макс. збитку»; it has no
+    firm daily floor."""
     account = add_account(session, "Alpha", 1, reference_balance=D("10000.00"))
+    account.max_drawdown_pct = D("8.00")
+    session.commit()
     open_position(session, account)
-    synced(session, account, "10000.00", "5000.00", FRESH)
+    synced(session, account, "10000.00", equity, FRESH)
 
     flags = stop(client)
 
-    assert (flags["firm_day"], flags["firm_max_loss"]) == (False, False)
+    assert (flags["firm_day"], flags["firm_max_loss"]) == (False, flagged)
+
+
+def test_settings_daily_loss_without_a_firm_entry_is_no_firm_day(
+    client: TestClient, session: Session
+) -> None:
+    """R-03 review: a Settings daily loss alone (no firms.yaml entry) never makes a firm daily
+    floor: no banner flag, no Home firm_day / firm_day alert."""
+    account = add_account(session, "Alpha", 1, reference_balance=D("10000.00"))
+    account.daily_loss_pct = D("4.00")
+    session.commit()
+    open_position(session, account)
+    synced(session, account, "10000.00", "9000.00", FRESH)
+
+    assert stop(client)["firm_day"] is False
+    limits = client.get("/api/home", params={"account_id": account.id}).json()["limits"]
+    assert limits["firm_day"] is None
+    assert (limits["firm_alert"] or {}).get("kind") != "firm_day"
 
 
 def test_dashboard_broken_firms_file_is_a_config_error(

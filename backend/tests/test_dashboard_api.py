@@ -201,11 +201,13 @@ def test_limits_come_from_rules_yaml(client: TestClient, seeded: dict[str, Accou
 def test_stop_flags_follow_any_account_state(
     client: TestClient, seeded: dict[str, Account]
 ) -> None:
+    # Alpha's balance 9 000 is on its rules.yaml static floor (10 000 x (1 - 10 %)): the
+    # max-loss banner follows the same limits as Home «До макс. збитку» (R-03).
     assert dashboard(client)["stop"] == {
         "today": True,
         "week": False,
         "firm_day": False,
-        "firm_max_loss": False,
+        "firm_max_loss": True,
     }
 
 

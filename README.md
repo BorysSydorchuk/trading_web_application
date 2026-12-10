@@ -321,3 +321,12 @@ installation, чиста Windows VM, перше internet-завантаженн�
 native PostgreSQL 16 (`docs/native-postgres.md`) власник виконав і перевірив 2026-11-20.
 Warm performance на репрезентативній історії — [M7-05](docs/reports/M7-05.md);
 це не обіцянка такої самої швидкості cold install.
+
+### Аудіо та перевірка відновлення (2026-12-10)
+
+- Аудіо нотаток (`DATA_DIR/audio`) щодня копіює worker у `AUDIO_BACKUP_DIR` (типово `D:\TradingJournalBackups\audio`):
+  14 щоденних і 8 щотижневих копій; незмінені файли — жорсткі посилання, тож місце ≈ одна копія аудіо.
+  Стан видно у чипі «Резервні копії» внизу сторінки.
+- Перевірка відновлення (тільки читає робочу БД, тимчасова БД видаляється):
+  `cd backend; uv run python -m app.tools.restore_drill` → «Restore drill OK …», звіт у `backups/restore-drill/`.
+

@@ -24,7 +24,7 @@ import signal
 import sys
 import threading
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import FrameType
 from zoneinfo import ZoneInfo
@@ -61,6 +61,7 @@ from app.services.sl_pending import SlPendingStore
 from app.services.starting_balance_suggestion import suggestions_path
 from app.services.transcriber import WhisperOptions, WhisperTranscriber
 from app.system.terminals import terminal_windows
+from app.worker.audio_backup_job import AUDIO_BACKUP_INTERVAL_S, AUDIO_BACKUP_JOB_ID, AudioBackupJob
 from app.worker.backup_job import BACKUP_JOB_ID, BACKUP_POLL_SECONDS, BackupJob
 from app.worker.ctrader_job import (
     CTRADER_JOB_ID,
@@ -268,6 +269,7 @@ def build_scheduler(
     backup_job: Callable[[], None] | None = None,
     terminals_job: Callable[[], None] | None = None,
     ctrader_job: Callable[[], None] | None = None,
+    audio_backup_job: Callable[[], None] | None = None,
     digest_refresh_job: Callable[[], None] | None = None,
 ) -> BackgroundScheduler:
     """Return a configured (not started) scheduler with all worker jobs registered."""
@@ -376,6 +378,17 @@ def build_scheduler(
         id="backup_recovery",
         name="backup_recovery",
         executor="backups",
+        max_instances=1,
+        coalesce=True,
+        replace_existing=True,
+    )
+    scheduler.add_job(
+        _safe(AUDIO_BACKUP_JOB_ID, audio_backup_job or AudioBackupJob(settings)),
+        trigger=IntervalTrigger(seconds=AUDIO_BACKUP_INTERVAL_S, timezone=UTC),
+        id=AUDIO_BACKUP_JOB_ID,
+        name=AUDIO_BACKUP_JOB_ID,
+        executor="backups",
+        next_run_time=datetime.now(UTC) + timedelta(minutes=5),  # after start-up settles
         max_instances=1,
         coalesce=True,
         replace_existing=True,
