@@ -7,6 +7,7 @@ worktree needs no copied .env.
 
 from __future__ import annotations
 
+import hashlib
 import os
 import re
 import sys
@@ -59,23 +60,33 @@ if not (make_url(BASE_TEST_DATABASE_URL).database or "").endswith(TEST_SUFFIX):
 SAFE_DB_NAME = re.compile(r"[A-Za-z0-9_]+")
 
 
-def worker_database_url(base_url: str, worker: str | None) -> str:
-    """pytest-xdist: one database per worker, `<name>_<worker>_test` (keeps the `_test`
-    suffix the migrate tool and guards rely on). No worker: the base URL unchanged."""
-    if not worker:
-        return base_url
+def checkout_tag(checkout: Path) -> str:
+    """Short stable id of a git checkout (main or a worktree): `c` + 6 hex of its path."""
+    digest = hashlib.sha1(str(checkout).lower().encode("utf-8"), usedforsecurity=False)
+    return "c" + digest.hexdigest()[:6]
+
+
+# Architecture review Q-01: every checkout gets its own test databases, so two worktrees
+# running their tests at the same time never drop each other's schema.
+CHECKOUT_TAG = checkout_tag(BACKEND_DIR)
+
+
+def worker_database_url(base_url: str, worker: str | None, tag: str = CHECKOUT_TAG) -> str:
+    """One database per checkout and pytest-xdist worker: `<name>_<tag>[_<worker>]_test`
+    (keeps the `_test` suffix the migrate tool and guards rely on). The base DB is only the
+    admin connection that creates the copies; no test runs in it."""
     url = make_url(base_url)
-    name = url.database or ""
-    stem = name.removesuffix(TEST_SUFFIX)
-    return url.set(database=f"{stem}_{worker}{TEST_SUFFIX}").render_as_string(hide_password=False)
+    stem = (url.database or "").removesuffix(TEST_SUFFIX)
+    parts = [stem, tag, worker] if worker else [stem, tag]
+    return url.set(database="_".join(parts) + TEST_SUFFIX).render_as_string(hide_password=False)
 
 
 # One-off bases (QA/performance runs, e.g. `tj_m705_20261115194506_33f314_test`) carry a UTC
 # run stamp; their per-worker copies are dropped at the end of the run and, if a run died,
-# by the next run once older than STALE_AFTER. Fixed names (`trading_journal_gw3_test`)
-# have no stamp and are reused by every gate.
+# by the next run once older than STALE_AFTER. Fixed names (`tj_local_c1a2b3c_gw0_test`, or
+# the older shared `tj_local_gw0_test`) have no stamp and are reused by every run.
 RUN_STAMP = re.compile(r"_(\d{14})_")
-WORKER_DB = re.compile(r"[A-Za-z0-9_]+_gw\d+_test")
+WORKER_DB = re.compile(r"[A-Za-z0-9_]+_(?:c[0-9a-f]{6}(?:_gw\d+)?|gw\d+)_test")
 STALE_AFTER = timedelta(hours=24)
 
 
@@ -93,7 +104,8 @@ def run_stamp(name: str) -> datetime | None:
 def stale_worker_databases(names: Iterable[str], now: datetime, own_base: str) -> list[str]:
     """Per-worker copies of one-off bases whose run stamp is older than STALE_AFTER, except
     the copies of ``own_base`` (a re-run on an old stamped base must not drop its own)."""
-    own_prefix = own_base.removesuffix(TEST_SUFFIX) + "_gw"
+    stem = own_base.removesuffix(TEST_SUFFIX)
+    own_prefix = (stem + "_gw", stem + "_c")
     stale = []
     for name in names:
         stamp = run_stamp(name)

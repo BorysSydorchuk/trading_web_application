@@ -74,6 +74,7 @@ from app.worker.margin_job import (
     run_margin_cycle,
 )
 from app.worker.mt5_shared import SharedMt5
+from app.worker.singleton import WORKER_LOCK_KEY, WorkerLock, acquire_worker_lock
 from app.worker.sync_job import (
     SYNC_JOB_ID,
     SYNC_JOB_INTERVAL_S,
@@ -402,10 +403,38 @@ def _install_signal_handlers(stop: threading.Event) -> None:
         signal.signal(sig, _on_signal)
 
 
+def _take_worker_lock() -> WorkerLock | None:
+    """The single-worker lock, or None (logged) when another worker holds it or the database
+    cannot be asked: the start-up clean-up below is only correct for one worker."""
+    try:
+        lock = acquire_worker_lock(get_engine())
+    except SQLAlchemyError:
+        logger.exception("Worker not started: the single-worker lock could not be checked")
+        return None
+    if lock is None:
+        logger.error(
+            "Worker not started: another worker process already runs on this database "
+            "(advisory lock %#x held). Stop it first (stop.bat).",
+            WORKER_LOCK_KEY,
+        )
+    return lock
+
+
 def main() -> int:
     settings = get_settings()
     log_path = setup_logging("worker.log", settings)
     logger.info("Worker starting (env=%s), logging to %s", settings.app_env, log_path)
+    lock = _take_worker_lock()
+    if lock is None:
+        dispose_engine()
+        return 1
+    try:
+        return _run(settings)
+    finally:
+        lock.release()
+
+
+def _run(settings: Settings) -> int:
     # Broken YAML is logged loudly; the jobs retry every cycle. ai_pricing.yaml is checked
     # too: the warm-up job makes AI calls and prices them.
     check_config_files()
