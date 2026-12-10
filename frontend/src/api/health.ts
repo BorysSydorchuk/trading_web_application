@@ -40,6 +40,7 @@ export interface AudioBackupStatus {
   last_error: string | null
   files: number | null
   bytes: number | null
+  disk_bytes?: number | null
 }
 
 export const HEALTH_POLL_MS = 15_000

@@ -74,6 +74,7 @@ def test_drill_restores_and_everything_matches(seeded: list[int]) -> None:
     assert result.count_mismatches == []
     assert result.trade_mismatches == []
     assert result.dump_bytes > 0
+    assert result.scratch_dropped
     assert not scratch_exists(result.scratch_db)  # dropped afterwards
 
 
@@ -129,7 +130,55 @@ def test_a_failed_restore_is_reported_and_the_scratch_db_dropped(
     result = drill.run_drill(TEST_DATABASE_URL, now=NOW)
 
     assert result.error == "pg_restore failed (exit 1): boom"
+    assert result.scratch_dropped
     assert not scratch_exists(result.scratch_db)
+
+
+@needs_tools
+def test_a_failed_drop_is_reported_never_ok(
+    seeded: list[int], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken(*_a: object) -> None:
+        raise drill.DrillError("drop refused")
+
+    monkeypatch.setattr(drill, "_drop", broken)
+
+    result = drill.run_drill(TEST_DATABASE_URL, now=NOW)
+
+    assert not result.ok
+    assert result.scratch_created
+    assert not result.scratch_dropped
+    assert result.error == "drop refused"
+    engine = create_engine(TEST_DATABASE_URL, isolation_level="AUTOCOMMIT")
+    try:
+        with engine.connect() as conn:
+            conn.execute(text(f'DROP DATABASE IF EXISTS "{result.scratch_db}" WITH (FORCE)'))
+    finally:
+        engine.dispose()
+
+
+def test_a_missing_createdb_right_is_named() -> None:
+    class Diag:
+        message_primary = "permission denied to create database"
+
+    class Orig:
+        sqlstate = "42501"
+        diag = Diag()
+
+    class DeniedError(Exception):
+        orig = Orig()
+
+    assert drill._db_error(DeniedError()) == (
+        "database error 42501: permission denied to create database (the DB role needs CREATEDB)"
+    )
+    assert drill._db_error(ValueError("postgresql://u:secret@h/db")) == "drill failed: ValueError"
+
+
+def test_an_unusual_database_name_is_an_error_not_a_crash() -> None:
+    result = drill.run_drill("postgresql+psycopg://u:p@127.0.0.1:5432/Bad-Name", now=NOW)
+
+    assert result.error == "unsafe scratch database name"
+    assert not result.ok
 
 
 def test_scratch_name_is_safe_and_never_the_source() -> None:

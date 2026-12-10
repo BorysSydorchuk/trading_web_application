@@ -47,19 +47,22 @@ export function BackupChip({ status }: { status?: BackupStatus | null }) {
 }
 
 const MB = 1024 * 1024
+const toMb = (bytes: number) => (bytes / MB).toFixed(1)
 
 /** Audio snapshots: last copy, or the failure in the warning colour. */
 function AudioLine({ audio }: { audio: AudioBackupStatus }) {
   const a = uk.backups.audio
-  const text = audio.state === 'failed' ? a.failed(audio.last_error ?? '')
+  const text = audio.state === 'failed'
+    ? a.failed((a.errors as Record<string, string | undefined>)[audio.last_error ?? ''] ?? a.errors.unknown)
     : audio.state === 'overdue' ? a.overdue
     : audio.state === 'none' || !audio.last_success_at ? a.none
-    : a.ok(formatDateTimeBrussels(audio.last_success_at), audio.files ?? 0, ((audio.bytes ?? 0) / MB).toFixed(1))
+    : a.ok(formatDateTimeBrussels(audio.last_success_at), audio.files ?? 0, toMb(audio.bytes ?? 0))
   const bad = audio.state === 'failed' || audio.state === 'overdue'
   return (
     <div data-testid="audio-backup" className="flex flex-col gap-1 border-t border-sidebar-border pt-2">
       <p className="font-medium">{a.title}</p>
       <p className={bad ? 'text-warning' : ''}>{text}</p>
+      {audio.disk_bytes != null && <p className="text-muted-foreground">{a.disk(toMb(audio.disk_bytes))}</p>}
       <p className="text-muted-foreground">{a.schedule}</p>
     </div>
   )

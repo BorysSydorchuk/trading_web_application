@@ -7,12 +7,15 @@ daily + 8 weekly snapshots (the newest is always kept).
 Every snapshot is a complete folder. A file unchanged since the previous snapshot (same size
 and modification time) is a hard link to it, so N snapshots of unchanged audio cost one copy on
 disk; deleting any snapshot never affects the others. Publication is a directory rename: a
-snapshot is visible only once all its files are copied and checked. A state file records the
-last success and the last error for the status chip.
+snapshot is visible only once all its files are copied and checked. A state file next to the
+audio folder (``DATA_DIR/audio_backup_state.json``, outside the backup target so an unreachable
+backup drive is still reported) records the last success, the disk use of all snapshots and the
+last error code for the status chip. Uploads still being written (``*.part``) are skipped.
 """
 
 from __future__ import annotations
 
+import errno
 import json
 import logging
 import os
@@ -30,12 +33,37 @@ logger = logging.getLogger(__name__)
 DAILY_KEEP = 14
 WEEKLY_KEEP = 8
 SNAPSHOT = re.compile(r"\d{8}T\d{6}Z")
-STATE_FILE = "state.json"
+STATE_FILE = "audio_backup_state.json"
 MANIFEST = "manifest.json"
+PART_SUFFIX = ".part"  # app.services.audio_notes: an upload still being written
+
+# Error codes stored in the state; the UI maps them to Ukrainian text (uk.backups.audio.errors).
+ErrorCode = str
+NOT_A_DIRECTORY = "not_a_directory"
+TARGET_UNAVAILABLE = "target_unavailable"
+TARGET_IS_LINK = "target_is_link"
+NO_SPACE = "no_space"
+PERMISSION = "permission"
+COPY_MISMATCH = "copy_mismatch"
+UNKNOWN = "unknown"
 
 
 class AudioBackupError(Exception):
-    """A snapshot or the retention failed; the message is safe to show and log."""
+    """A snapshot or the retention failed; ``code`` is stored and shown, the text is logged."""
+
+    def __init__(self, code: ErrorCode, detail: str = "") -> None:
+        super().__init__(f"{code}: {detail}" if detail else code)
+        self.code = code
+
+
+def error_code(exc: BaseException) -> ErrorCode:
+    if isinstance(exc, AudioBackupError):
+        return exc.code
+    if isinstance(exc, PermissionError):
+        return PERMISSION
+    if isinstance(exc, OSError) and exc.errno == errno.ENOSPC:
+        return NO_SPACE
+    return UNKNOWN
 
 
 @dataclass(frozen=True)
@@ -59,15 +87,16 @@ def _files(source: Path) -> list[Path]:
         dirs[:] = sorted(d for d in dirs if _plain(here / d))
         for name in sorted(names):
             path = here / name
-            if _plain(path) and path.is_file():
+            if _plain(path) and path.is_file() and not name.endswith(PART_SUFFIX):
                 found.append(path.relative_to(source))
     return found
 
 
 class AudioBackup:
-    def __init__(self, source: Path, root: Path) -> None:
+    def __init__(self, source: Path, root: Path, state_file: Path | None = None) -> None:
         self.source = Path(os.path.abspath(source))
         self.root = Path(os.path.abspath(root)) / "audio"
+        self.state_file = state_file or self.source.parent / STATE_FILE
 
     # --- snapshots ---------------------------------------------------------------------------
 
@@ -90,10 +119,13 @@ class AudioBackup:
         """Today's snapshot (once per Brussels day), then retention. Records the outcome."""
         try:
             result = self._run(now)
+            disk = disk_use(self.root) if result.directory is not None else None
         except Exception as exc:
-            message = str(exc) if isinstance(exc, AudioBackupError) else type(exc).__name__
-            self._write_state({"last_error_at": now.isoformat(), "last_error": message})
-            raise AudioBackupError(f"Audio backup failed: {message}") from exc
+            code = error_code(exc)
+            # Full detail (path, errno, traceback) in the log; the state keeps the code only.
+            logger.exception("Audio backup failed (%s), backup folder %s", code, self.root)
+            self._write_state({"last_error_at": now.isoformat(), "last_error": code})
+            raise AudioBackupError(code, str(exc)) from exc
         if result.directory is not None:
             self._write_state(
                 {
@@ -102,6 +134,7 @@ class AudioBackup:
                     "last_error": None,
                     "files": result.files,
                     "bytes": result.bytes,
+                    "disk_bytes": disk,
                 }
             )
         return result
@@ -109,11 +142,16 @@ class AudioBackup:
     def _run(self, now: datetime) -> SnapshotResult:
         if not self.source.is_dir():
             if self.source.exists():
-                raise AudioBackupError("the audio folder is not a directory")
+                raise AudioBackupError(NOT_A_DIRECTORY, str(self.source))
             self.source.mkdir(parents=True, exist_ok=True)  # no notes yet: an empty snapshot
-        self.root.mkdir(parents=True, exist_ok=True)
+        try:
+            self.root.mkdir(parents=True, exist_ok=True)
+        except PermissionError:
+            raise
+        except OSError as exc:  # drive missing or removed, path not creatable
+            raise AudioBackupError(TARGET_UNAVAILABLE, str(exc)) from exc
         if not _plain(self.root):
-            raise AudioBackupError("the backup folder must not be a link")
+            raise AudioBackupError(TARGET_IS_LINK, str(self.root))
         if self._done_today(now):
             return SnapshotResult(None, 0, 0, 0, 0)
         result = self._snapshot(now)
@@ -124,7 +162,7 @@ class AudioBackup:
         name = now.astimezone(UTC).strftime("%Y%m%dT%H%M%SZ")
         final = self.root / name
         if final.exists():
-            raise AudioBackupError("a snapshot with this time already exists")
+            raise AudioBackupError(UNKNOWN, f"snapshot {name} already exists")
         staging = self.root / (name + ".partial")
         if staging.exists():
             shutil.rmtree(staging)  # our own leftover of an interrupted run, never published
@@ -145,7 +183,7 @@ class AudioBackup:
                 else:
                     shutil.copy2(src, dst)
                 if dst.stat().st_size != stat.st_size:
-                    raise AudioBackupError(f"copy of {rel.as_posix()} has a different size")
+                    raise AudioBackupError(COPY_MISMATCH, rel.as_posix())
                 total += stat.st_size
             manifest = {
                 "version": 1,
@@ -175,7 +213,7 @@ class AudioBackup:
         for item in items:
             if item.directory not in keep:
                 if not item.directory.is_relative_to(self.root) or not _plain(item.directory):
-                    raise AudioBackupError("refused to delete outside the backup folder")
+                    raise AudioBackupError(TARGET_IS_LINK, f"refused to delete {item.directory}")
                 shutil.rmtree(item.directory)
                 removed += 1
         return removed
@@ -184,9 +222,9 @@ class AudioBackup:
 
     def _write_state(self, changes: dict[str, Any]) -> None:
         try:
-            self.root.mkdir(parents=True, exist_ok=True)
+            self.state_file.parent.mkdir(parents=True, exist_ok=True)
             state = {**self.state(), **changes}
-            path = self.root / STATE_FILE
+            path = self.state_file
             staging = path.with_suffix(".tmp")
             staging.write_text(json.dumps(state, sort_keys=True), encoding="utf-8")
             staging.replace(path)
@@ -194,7 +232,7 @@ class AudioBackup:
             logger.exception("Audio backup state not written")
 
     def state(self) -> dict[str, Any]:
-        path = self.root / STATE_FILE
+        path = self.state_file
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError):

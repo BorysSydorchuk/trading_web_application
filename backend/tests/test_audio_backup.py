@@ -112,10 +112,10 @@ def test_failure_is_recorded_and_raised(tmp_path: Path) -> None:
     source.write_text("not a folder", encoding="utf-8")
     backup = AudioBackup(source, tmp_path / "bk")
 
-    with pytest.raises(AudioBackupError, match="not a directory"):
+    with pytest.raises(AudioBackupError, match="not_a_directory"):
         backup.run(NOW)
 
-    assert backup.state()["last_error"] == "the audio folder is not a directory"
+    assert backup.state()["last_error"] == "not_a_directory"
     assert backup.snapshots() == []
 
 
@@ -134,7 +134,7 @@ def test_an_interrupted_snapshot_is_never_published(
 
     assert backup.snapshots() == []
     assert not any(p.name.endswith(".partial") for p in backup.root.iterdir())
-    assert backup.state()["last_error"] == "OSError"
+    assert backup.state()["last_error"] == "unknown"
 
 
 def settings_for(tmp_path: Path, source: Path) -> Settings:
@@ -153,6 +153,8 @@ def test_status_none_ok_overdue_failed(tmp_path: Path, source: Path) -> None:
     backup.run(NOW)
     ok = audio_status(settings, NOW + timedelta(hours=1))
     assert (ok.state, ok.files, ok.bytes) == ("ok", 2, 1500)
+    assert ok.disk_bytes is not None
+    assert ok.disk_bytes >= 1500
     assert audio_status(settings, NOW + timedelta(days=3)).state == "overdue"
 
     (source / "2026").rename(tmp_path / "moved")
@@ -162,7 +164,7 @@ def test_status_none_ok_overdue_failed(tmp_path: Path, source: Path) -> None:
         backup.run(NOW + timedelta(days=1))
     failed = audio_status(settings, NOW + timedelta(days=1))
     assert failed.state == "failed"
-    assert failed.last_error == "the audio folder is not a directory"
+    assert failed.last_error == "not_a_directory"
 
 
 def test_job_logs_an_error_and_never_raises(
@@ -177,3 +179,69 @@ def test_job_logs_an_error_and_never_raises(
         AudioBackupJob(settings)()
 
     assert "Audio backup failed" in caplog.text
+
+
+def test_state_records_disk_use_of_all_snapshots_links_counted_once(
+    backup: AudioBackup,
+) -> None:
+    backup.run(NOW)
+    backup.run(NOW + timedelta(days=1))  # every file hard-linked
+
+    disk = backup.state()["disk_bytes"]
+    assert disk == disk_use(backup.root)
+    assert disk < 2 * 1500  # two snapshots, audio stored once (+ two small manifests)
+
+
+def test_uploads_in_progress_are_skipped(backup: AudioBackup, source: Path) -> None:
+    (source / "2026" / "12" / "c.webm.part").write_bytes(b"growing")
+
+    result = backup.run(NOW)
+
+    assert result.files == 2
+    assert result.directory is not None
+    assert not (result.directory / "2026/12/c.webm.part").exists()
+
+
+def test_a_leftover_partial_folder_is_cleared_and_never_published(
+    backup: AudioBackup,
+) -> None:
+    leftover = backup.root / (NOW.strftime("%Y%m%dT%H%M%SZ") + ".partial")
+    leftover.mkdir(parents=True)
+    (leftover / "junk").write_bytes(b"x")
+
+    result = backup.run(NOW)
+
+    assert not leftover.exists()
+    assert [s.directory for s in backup.snapshots()] == [result.directory]
+
+
+def test_an_unreachable_backup_folder_shows_failed_not_none(tmp_path: Path, source: Path) -> None:
+    blocker = tmp_path / "not-a-drive"
+    blocker.write_text("x", encoding="utf-8")
+    settings = settings_for(tmp_path, source).model_copy(
+        update={"audio_backup_dir": blocker / "TradingJournalBackups"}
+    )
+
+    AudioBackupJob(settings)()
+
+    status = audio_status(settings, NOW)
+    assert (status.state, status.last_error) == ("failed", "target_unavailable")
+
+
+@pytest.mark.skipif(os.name != "nt", reason="NTFS junctions")
+def test_a_junction_in_the_backup_folder_is_never_a_snapshot(
+    backup: AudioBackup, tmp_path: Path
+) -> None:
+    import _winapi
+
+    outside = tmp_path / "precious"
+    outside.mkdir()
+    (outside / "keep.txt").write_text("keep", encoding="utf-8")
+    backup.root.mkdir(parents=True)
+    _winapi.CreateJunction(str(outside), str(backup.root / "20200101T000000Z"))
+
+    for day in range(30):
+        backup.run(NOW + timedelta(days=day))
+
+    assert (outside / "keep.txt").read_text(encoding="utf-8") == "keep"
+    assert all(s.directory.name != "20200101T000000Z" for s in backup.snapshots())

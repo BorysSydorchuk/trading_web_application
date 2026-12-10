@@ -28,6 +28,7 @@ class AudioBackupStatus(BaseModel):
     last_error: str | None
     files: int | None
     bytes: int | None
+    disk_bytes: int | None  # all snapshots on disk, hard links counted once
 
 
 class BackupStatus(BaseModel):
@@ -78,7 +79,7 @@ def audio_status(settings: Settings, now: datetime) -> AudioBackupStatus:
         verdict = "overdue"
     else:
         verdict = "ok"
-    files, size = state.get("files"), state.get("bytes")
+    files, size, disk = state.get("files"), state.get("bytes"), state.get("disk_bytes")
     error = state.get("last_error")
     return AudioBackupStatus(
         state=verdict,
@@ -87,6 +88,7 @@ def audio_status(settings: Settings, now: datetime) -> AudioBackupStatus:
         last_error=error if isinstance(error, str) and verdict == "failed" else None,
         files=files if isinstance(files, int) else None,
         bytes=size if isinstance(size, int) else None,
+        disk_bytes=disk if isinstance(disk, int) else None,
     )
 
 

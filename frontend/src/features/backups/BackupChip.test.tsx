@@ -52,17 +52,18 @@ describe('Backup status', () => {
   })
 
   it('shows the audio backup line; a failed audio copy turns the chip into a warning', async () => {
-    const audio = { state: 'failed' as const, last_success_at: null, last_error_at: '2026-10-25T17:05:00Z', last_error: 'OSError', files: null, bytes: null }
+    const audio = { state: 'failed' as const, last_success_at: null, last_error_at: '2026-10-25T17:05:00Z', last_error: 'target_unavailable', files: null, bytes: null }
     const { user } = renderWithProviders(<BackupChip status={{ ...success, audio }} />)
     const chip = screen.getByRole('button', { name: new RegExp(uk.backups.failed) })
     await user.click(chip)
-    expect(within(screen.getByTestId('audio-backup')).getByText(uk.backups.audio.failed('OSError'))).toHaveClass('text-warning')
+    expect(within(screen.getByTestId('audio-backup')).getByText(uk.backups.audio.failed(uk.backups.audio.errors.target_unavailable))).toHaveClass('text-warning')
   })
 
   it('shows the last audio copy with its size', async () => {
-    const audio = { state: 'ok' as const, last_success_at: '2026-10-25T17:00:00Z', last_error_at: null, last_error: null, files: 12, bytes: 18 * 1024 * 1024 }
+    const audio = { state: 'ok' as const, last_success_at: '2026-10-25T17:00:00Z', last_error_at: null, last_error: null, files: 12, bytes: 18 * 1024 * 1024, disk_bytes: 19 * 1024 * 1024 }
     const { user } = renderWithProviders(<BackupChip status={{ ...success, audio }} />)
     await user.click(screen.getByRole('button', { name: /Резервні копії/ }))
     expect(within(screen.getByTestId('audio-backup')).getByText(uk.backups.audio.ok('25.10.2026, 18:00:00', 12, '18.0'))).toBeInTheDocument()
+    expect(screen.getByText(uk.backups.audio.disk('19.0'))).toBeInTheDocument()
   })
 })

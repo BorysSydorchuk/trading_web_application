@@ -1182,7 +1182,10 @@ Stored in `digests.ai_review` (JSONB, migration). `ai_summary` (old text) stays 
 ## 2026-12-10 — Audio backup status (owner plan F; review B-04)
 
 - `GET /api/backups/status` (and `/api/health` `backups`) gains `audio`: `{state: ok|failed|overdue|none,
-  last_success_at, last_error_at, last_error, files, bytes}` from `<AUDIO_BACKUP_DIR>/audio/state.json`
+  last_success_at, last_error_at, last_error, files, bytes, disk_bytes}` from `DATA_DIR/audio_backup_state.json`
+  (outside the backup target, so an unreachable drive shows `failed`). `last_error` is a code: not_a_directory,
+  target_unavailable, target_is_link, no_space, permission, copy_mismatch, unknown (UI text in uk.ts). `disk_bytes`: all
+  snapshots on disk, hard links counted once
   (read only, no scan). `failed`: the last run failed after the last success; `overdue`: no success for
   2 days; `none`: never ran. The status chip turns into «Потрібна увага» when audio is failed / overdue.
 

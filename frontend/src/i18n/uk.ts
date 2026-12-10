@@ -93,9 +93,19 @@ export const uk = {
     audio: {
       title: 'Аудіо нотаток',
       ok: (date: string, files: number, mb: string) => `Остання копія ${date}: файлів ${files}, ${mb} МБ`,
+      disk: (mb: string) => `Усі копії аудіо займають на диску ${mb} МБ.`,
       none: 'Копій аудіо ще немає (перша — протягом години після запуску).',
       overdue: 'Копія аудіо не оновлювалася понад 2 дні. Перевірте worker.log і диск AUDIO_BACKUP_DIR.',
-      failed: (error: string) => `Копіювання аудіо не вдалося: ${error}. Перевірте диск і каталог AUDIO_BACKUP_DIR та worker.log.`,
+      failed: (reason: string) => `Копіювання аудіо не вдалося: ${reason} Подробиці — у logs/worker.log.`,
+      errors: {
+        not_a_directory: 'шлях до аудіо (DATA_DIR/audio) не є папкою.',
+        target_unavailable: 'папка копій AUDIO_BACKUP_DIR недоступна (диск відʼєднано або шлях не існує).',
+        target_is_link: 'папка копій є посиланням, а не звичайною папкою.',
+        no_space: 'на диску копій закінчилося місце.',
+        permission: 'немає прав на запис у папку копій.',
+        copy_mismatch: 'копія файлу не збіглася за розміром, буде повторено через годину.',
+        unknown: 'невідома помилка.',
+      },
       schedule: 'Раз на день, 14 щоденних і 8 щотижневих копій.',
     },
     errors: {

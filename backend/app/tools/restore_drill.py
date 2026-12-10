@@ -35,13 +35,14 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
-from sqlalchemy import Connection, create_engine, text
+from sqlalchemy import Connection, Engine, create_engine, text
 from sqlalchemy.engine import make_url
 
 from app.config import get_settings
 from app.system.pg_tools import pg_tool
 
 TIMEOUT_S = 600
+INSUFFICIENT_PRIVILEGE = "42501"
 SAFE_NAME = re.compile(r"[a-z0-9_]{1,63}")
 TRADE_FIELDS = (
     "id",
@@ -79,12 +80,15 @@ class DrillResult:
     sampled_trades: int = 0
     trade_mismatches: list[int] = field(default_factory=list)
     dump_bytes: int = 0
+    scratch_created: bool = False
+    scratch_dropped: bool = False
     error: str | None = None
 
     @property
     def ok(self) -> bool:
         return (
             self.error is None
+            and self.scratch_dropped
             and self.tables > 0
             and not self.count_mismatches
             and not self.trade_mismatches
@@ -97,7 +101,7 @@ def scratch_name(database: str, now: datetime, token: str | None = None) -> str:
     stamp = now.astimezone(UTC).strftime("%Y%m%d%H%M%S")
     suffix = f"_restore_check_{stamp}_{token or uuid4().hex[:6]}"
     name = (database[: 63 - len(suffix)] + suffix).lower()
-    if not SAFE_NAME.fullmatch(name) or name == database:
+    if not database or not SAFE_NAME.fullmatch(name) or name == database:
         raise DrillError("unsafe scratch database name")
     return name
 
@@ -163,19 +167,41 @@ def _conn_args(url: str) -> tuple[list[str], str | None]:
     return args, parsed.password
 
 
+def _drop(engine: Engine, name: str) -> None:
+    with engine.connect() as conn:
+        conn.execute(text(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)'))
+
+
 @contextmanager
-def _scratch_database(admin_url: str, name: str) -> Iterator[str]:
+def _scratch_database(admin_url: str, result: DrillResult) -> Iterator[str]:
+    """Creates the scratch DB; drops it afterwards, also after a failure (recorded in
+    ``result.scratch_dropped``)."""
+    name = result.scratch_db
     engine = create_engine(admin_url, isolation_level="AUTOCOMMIT")
     try:
         with engine.connect() as conn:
             conn.execute(text(f'CREATE DATABASE "{name}"'))
+        result.scratch_created = True
         try:
             yield make_url(admin_url).set(database=name).render_as_string(hide_password=False)
         finally:
-            with engine.connect() as conn:
-                conn.execute(text(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)'))
+            _drop(engine, name)
+            result.scratch_dropped = True
     finally:
         engine.dispose()
+
+
+def _db_error(exc: Exception) -> str:
+    """SQLSTATE and PostgreSQL's primary message (never the URL or the password)."""
+    orig = getattr(exc, "orig", None)
+    sqlstate = getattr(orig, "sqlstate", None)
+    diag = getattr(orig, "diag", None)
+    primary = getattr(diag, "message_primary", None)
+    if sqlstate == INSUFFICIENT_PRIVILEGE:
+        return f"database error {sqlstate}: {primary} (the DB role needs CREATEDB)"
+    if sqlstate:
+        return f"database error {sqlstate}: {primary}"
+    return f"drill failed: {type(exc).__name__}"
 
 
 def run_drill(url: str, *, now: datetime, sample: int = 20) -> DrillResult:
@@ -184,10 +210,13 @@ def run_drill(url: str, *, now: datetime, sample: int = 20) -> DrillResult:
     source = make_url(url)
     database = source.database or ""
     result = DrillResult(
-        started_at=now.astimezone(UTC).isoformat(),
-        source_db=database,
-        scratch_db=scratch_name(database, now) if database else "",
+        started_at=now.astimezone(UTC).isoformat(), source_db=database, scratch_db=""
     )
+    try:
+        result.scratch_db = scratch_name(database, now)
+    except DrillError as exc:
+        result.error = str(exc)
+        return result
     pg_dump, pg_restore = pg_tool("pg_dump"), pg_tool("pg_restore")
     if pg_dump is None or pg_restore is None:
         result.error = "pg_dump / pg_restore not found (PostgreSQL 16 client tools)"
@@ -197,20 +226,31 @@ def run_drill(url: str, *, now: datetime, sample: int = 20) -> DrillResult:
     try:
         with tempfile.TemporaryDirectory(prefix="tj-restore-drill-") as tmp:
             dump = Path(tmp) / "drill.dump"
-            with engine.connect().execution_options(isolation_level="REPEATABLE READ") as conn:
+            with engine.connect().execution_options(
+                isolation_level="REPEATABLE READ", postgresql_readonly=True
+            ) as conn:
                 snapshot = conn.execute(text("SELECT pg_export_snapshot()")).scalar_one()
                 tables = _tables(conn)
                 counts = _counts(conn, tables)
                 trades = _trades(conn, None, sample) if "trades" in tables else {}
                 # The transaction stays open (it holds the snapshot) while pg_dump runs.
                 _run(
-                    [pg_dump, "-Fc", f"--snapshot={snapshot}", *args, "-f", str(dump), database],
+                    [
+                        pg_dump,
+                        "-Fc",
+                        f"--snapshot={snapshot}",
+                        *args,
+                        "-f",
+                        str(dump),
+                        "-d",
+                        database,
+                    ],
                     password,
                     "pg_dump",
                 )
                 conn.rollback()
             result.dump_bytes = dump.stat().st_size
-            with _scratch_database(url, result.scratch_db) as scratch_url:
+            with _scratch_database(url, result) as scratch_url:
                 _run(
                     [
                         pg_restore,
@@ -227,8 +267,8 @@ def run_drill(url: str, *, now: datetime, sample: int = 20) -> DrillResult:
                 _compare(result, scratch_url, tables, counts, trades)
     except DrillError as exc:
         result.error = str(exc)
-    except Exception as exc:  # DB errors: the type only (a URL could be in the message)
-        result.error = f"drill failed: {type(exc).__name__}"
+    except Exception as exc:  # never str(exc): a URL could be in the message
+        result.error = _db_error(exc)
     finally:
         engine.dispose()
     return result
@@ -279,10 +319,18 @@ def main(argv: Sequence[str] | None = None) -> int:
     result = run_drill(settings.database_url, now=now, sample=options.sample)
     path = _write(result, settings.backup_dir / "restore-drill", now)
     verdict = "OK" if result.ok else "FAILED"
+    scratch = (
+        "dropped"
+        if result.scratch_dropped
+        else "NOT DROPPED, drop it by hand"
+        if result.scratch_created
+        else "not created"
+    )
     print(
         f"Restore drill {verdict}: {result.tables} tables, {result.rows} rows, "
         f"{result.sampled_trades} trades compared, dump {result.dump_bytes} bytes, "
-        f"scratch {result.scratch_db} dropped. Count mismatches: {result.count_mismatches or 0}; "
+        f"scratch {result.scratch_db} {scratch}. "
+        f"Count mismatches: {result.count_mismatches or 0}; "
         f"trade mismatches: {result.trade_mismatches or 0}"
         + (f"; error: {result.error}" if result.error else "")
         + f". Report: {path}"
