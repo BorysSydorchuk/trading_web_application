@@ -18,7 +18,7 @@ Claude Code is the only active agent; Codex is paused since 2026-11-16.
 - Gate timing (owner 2026-12-09; replaces the 2026-12-03 queue rule and every time window):
   no time restrictions. Start a full gate whenever the work is ready, any day, any hour.
   If a gate fails to start or stalls, report it to Borys; never retry it in the background.
-  One full gate at a time across all sessions (the test DB is shared until per-worktree DBs exist).
+  One full gate at a time across all sessions (RAM; test DBs are per checkout since 2026-12-10).
   Gate rule (owner 2026-11-24, this laptop): the full gate first checks free RAM:
   from 3 GB pytest -n 2 and vitest --maxWorkers=2; at 2-3 GB (PM 2026-12-01) pytest -n 1 and
   vitest --maxWorkers=1 at once; under 2 GB it re-checks for up to 10 min, then reports instead
