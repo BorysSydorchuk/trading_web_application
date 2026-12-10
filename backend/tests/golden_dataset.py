@@ -5,12 +5,14 @@ the close. Four accounts of different sizes:
 
 | acc | size    | state    | closed trades (net, R, % of size)                                  |
 |-----|---------|----------|--------------------------------------------------------------------|
-| A   | 10 000  | active   | Mon +100 1R +1 %; Tue -50 -0.5R -0.5 %; Wed -200 -2R -2 % EXCLUDED |
+| A   | 10 000  | active   | Mon 00:30 +100 1R +1 %; Tue -50 -0.5R -0.5 %; Wed -200 -2R EXCLUDED |
 | B   | 100 000 | active   | Tue +1000 2R +1 %; Thu -500 -1R -0.5 %; Thu 0 no R 0 % (breakeven) |
-| C   | 50 000  | active   | Wed +250 0.5R +0.5 %; Thu -100 -0.2R -0.2 % EXCLUDED (only trade)  |
+| C   | 50 000  | active   | Wed +250 0.5R +0.5 %; Thu -100 -0.2R -0.2 % (C's only EXCLUDED)    |
 | D   | 25 000  | archived | Mon -250 -1R -1 % (traded in the week, archived afterwards)       |
 
-Open positions: one on A, one on C. A has a Settings max loss of 8 %.
+Week boundary: A's Monday trade closes Sun 08.11 23:30 UTC = Mon 00:30 Brussels (in the week);
+B has +5000 5R closed Sun 08.11 22:30 UTC = Sun 23:30 Brussels (previous week: every source
+leaves it out). Open positions: one on A, one on C. A has a Settings max loss of 8 %.
 
 Hand-computed week (strategy = excluded trades left out):
 - per account %: A +0.5, B +0.5, C +0.5, D -1.0;  R: A +0.5, B +1.0, C +0.5, D -1.0
@@ -38,6 +40,8 @@ D = Decimal
 NOW = datetime(2026, 11, 13, 17, 0, tzinfo=UTC)
 WEEK_FROM, WEEK_TO = "2026-11-09", "2026-11-15"
 MON = datetime(2026, 11, 9, 10, 0, tzinfo=UTC)
+MON_BRUSSELS_0030 = datetime(2026, 11, 8, 23, 30, tzinfo=UTC)  # Mon 09.11 00:30 Brussels
+SUN_BRUSSELS_2330 = datetime(2026, 11, 8, 22, 30, tzinfo=UTC)  # Sun 08.11 23:30 Brussels
 EXCLUDED_REASON = "golden dataset: excluded"
 
 
@@ -50,7 +54,7 @@ class Golden:
 def _closed(
     session: Session, account: Account, day: int, hour: int, pnl: str, r: str | None, **kw: Any
 ) -> Trade:
-    close = MON + timedelta(days=day, hours=hour - 10)
+    close = kw.pop("close_time", None) or MON + timedelta(days=day, hours=hour - 10)
     fields: dict[str, Any] = {
         "open_time": close - timedelta(minutes=30),
         "close_time": close,
@@ -80,7 +84,8 @@ def build(session: Session) -> Golden:
     d = add_account(session, "Golden D", 104, reference_balance=D("25000.00"))
     session.commit()
     trades = {
-        "a_mon": _closed(session, a, 0, 10, "100.00", "1.0"),
+        "a_mon": _closed(session, a, 0, 10, "100.00", "1.0", close_time=MON_BRUSSELS_0030),
+        "b_prev_week": _closed(session, b, 0, 10, "5000.00", "5.0", close_time=SUN_BRUSSELS_2330),
         "a_tue": _closed(session, a, 1, 10, "-50.00", "-0.5"),
         "a_wed_excl": _excluded(_closed(session, a, 2, 10, "-200.00", "-2.0"), session),
         "b_tue": _closed(session, b, 1, 11, "1000.00", "2.0"),

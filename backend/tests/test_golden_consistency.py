@@ -173,6 +173,7 @@ def test_digest_money_line_is_every_trade_of_every_account(
 
 @pytest.mark.xfail(
     strict=True,
+    raises=AssertionError,
     reason=(
         "Architecture review R-05 (PM question 3, open): «all accounts» on Home/charts = active "
         "accounts, in digests = every account incl. archived. Archived D traded this week, so "
@@ -206,3 +207,12 @@ def test_archived_account_and_open_positions(client: TestClient, gold: g.Golden)
 
     assert opened == {gold.trades["a_open"].id, gold.trades["c_open"].id}
     assert all(t["status"] != "open" for t in journal(client))  # open trades add no % or R
+
+
+def test_max_loss_of_a_uses_its_settings_limit(client: TestClient, gold: g.Golden) -> None:
+    """A: the 8 % max loss set in Settings (not the rules.yaml fallback), far from the floor."""
+    data = ok(client.get("/api/home", params={"account_id": gold.accounts["A"].id}))
+    max_loss = data["kpis"]["max_loss"]
+
+    assert D(max_loss["limit_pct"]) == D("-8")
+    assert max_loss["near"] is False
