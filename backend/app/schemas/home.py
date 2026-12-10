@@ -193,3 +193,5 @@ class Home(BaseModel):
     kpis: Kpis
     open_positions: list[OpenPositionOut]
     open_totals: OpenTotalsOut
+    # The selected account is archived (R-05): viewable stats, no limits / max loss.
+    account_archived: bool = False

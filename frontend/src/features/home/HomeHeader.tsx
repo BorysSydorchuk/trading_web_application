@@ -83,7 +83,7 @@ export interface HomeHeaderProps {
   accounts: readonly HomeAccountOption[]
   /** Archived accounts, viewable under «Архів» (owner decision R-05, 2026-12-10). */
   archived?: readonly HomeAccountOption[]
-  /** null = all accounts. Scopes the hero chart, KPIs, limits and bottom charts (not open positions). */
+  /** null = all accounts. Scopes the hero chart, KPIs, limits and bottom charts (not open positions); an archived account shows statistics only (no limits, R-05). */
   accountId: number | null
   onAccount: (accountId: number | null) => void
 }

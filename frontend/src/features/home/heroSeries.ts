@@ -132,10 +132,10 @@ export function pnlView(charts: HomeCharts | undefined, period: string, preset: 
   }
 }
 
-function maxLossView({ kpis }: HomeData): HeroView {
+function maxLossView({ kpis, account_archived }: HomeData): HeroView {
   const m = kpis.max_loss
   if (m === null) {
-    return { title: t.maxLossTitle(''), total: uk.common.empty, totalTone: 'neutral', sub: '', kind: 'max_loss', points: [], xLabels: [], note: '', format: pct, empty: k.maxLossNoLimits }
+    return { title: t.maxLossTitle(''), total: uk.common.empty, totalTone: 'neutral', sub: '', kind: 'max_loss', points: [], xLabels: [], note: '', format: pct, empty: account_archived ? k.maxLossArchived : k.maxLossNoLimits }
   }
   const sub = [k.maxLossLimit(maxLossLimit(m.limit_pct)), m.equity_source === 'mt5' ? '' : k.maxLossNoFloating].filter(Boolean).join(' · ')
   return {

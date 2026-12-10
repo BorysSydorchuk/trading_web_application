@@ -152,4 +152,6 @@ export interface HomeData {
   open_positions: HomePosition[]
   /** pnl / risk_pct null when any position lacks the value (no partial sums). */
   open_totals: { pnl: string | null; pnl_pct: string | null; risk_pct: string | null; price_time: string | null }
+  /** The selected account is archived (owner decision R-05): stats only, no limits / max loss. */
+  account_archived?: boolean
 }

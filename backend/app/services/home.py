@@ -405,10 +405,13 @@ def _sizes(accounts: Sequence[Account]) -> dict[int, Decimal | None]:
 
 def _known(accounts: Sequence[Account], one: bool, trades: Sequence[hc.ChartTrade]) -> bool:
     """A percent can be given: the one selected account has a size (even without trades);
-    for all accounts, with no trade, every account has one (a flat 0 % line)."""
+    for all accounts, with no trade, every active account has one (a flat 0 % line; an old
+    archived / passed / failed account without a size never blanks it, R-05)."""
     if one and accounts:
         return ps.usable(accounts[0].reference_balance)
-    return bool(trades) or all(ps.usable(a.reference_balance) for a in accounts)
+    return bool(trades) or all(
+        ps.usable(a.reference_balance) for a in accounts if a.status == AccountStatus.ACTIVE.value
+    )
 
 
 def _today(
@@ -648,6 +651,7 @@ def build_home(db: Session, now: datetime, account_id: int | None, data_dir: Pat
         limits=_limits(db, live_accounts, trades, opened, rules, firms, period),
         kpis=_kpis(db, accounts, live_accounts, trades, rules, firms, period, one),
         open_positions=positions,
+        account_archived=one and not live_accounts,
         open_totals=_open_totals(
             positions,
             {a.currency for _, a in opened},

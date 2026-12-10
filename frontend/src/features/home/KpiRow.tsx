@@ -38,7 +38,7 @@ interface KpiItem {
 
 const numbers = (raws: readonly string[]) => raws.map(Number).filter(Number.isFinite)
 
-function items(kpis: HomeKpis): KpiItem[] {
+function items(kpis: HomeKpis, archived: boolean): KpiItem[] {
   const todayTone = signTone(kpis.today.pct) === 'loss' ? 'loss' : 'profit'
   return [
     {
@@ -51,14 +51,14 @@ function items(kpis: HomeKpis): KpiItem[] {
     },
     { metric: 'win_rate', label: t.winRate, value: formatPct(kpis.win_rate.value, 'overview'), tone: 'accent', series: numbers(kpis.win_rate.series.map((p) => p.value)) },
     { metric: 'avg_r', label: t.avgR, value: formatR(kpis.avg_r.value, 'overview'), tone: 'accent', series: numbers(kpis.avg_r.series.map((p) => p.value)) },
-    maxLossItem(kpis.max_loss),
+    maxLossItem(kpis.max_loss, archived),
   ]
 }
 
 /** «До макс. збитку»: room to the FundedNext floor; loss colour only near the limit. */
-function maxLossItem(m: HomeKpis['max_loss']): KpiItem {
+function maxLossItem(m: HomeKpis['max_loss'], archived: boolean): KpiItem {
   if (m === null) {
-    return { metric: 'max_loss', label: t.maxLoss, value: uk.common.empty, tone: 'neutral', series: [], caption: t.maxLossNoLimits }
+    return { metric: 'max_loss', label: t.maxLoss, value: uk.common.empty, tone: 'neutral', series: [], caption: archived ? t.maxLossArchived : t.maxLossNoLimits }
   }
   return {
     metric: 'max_loss',
@@ -80,13 +80,15 @@ export interface KpiRowProps {
   metric: HeroMetric
   /** Picks a metric for the hero chart; picking the shown one returns to the P&L curve. */
   onPick: (metric: HeroMetric) => void
+  /** The selected account is archived (R-05): «До макс. збитку» says so instead of «no limits». */
+  archived?: boolean
 }
 
 /** Four KPI toggle cards with sparklines; the pressed one is on the hero chart («на графіку»). */
-export function KpiRow({ kpis, metric, onPick }: KpiRowProps) {
+export function KpiRow({ kpis, metric, onPick, archived = false }: KpiRowProps) {
   return (
     <div role="group" aria-label={t.label} className="grid grid-cols-4 gap-4">
-      {items(kpis).map((item) => {
+      {items(kpis, archived).map((item) => {
         const selected = metric === item.metric
         return (
           <KpiCard

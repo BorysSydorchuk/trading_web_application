@@ -301,6 +301,48 @@ def test_archived_account_counts_in_period_stats_not_in_current_state(
     assert everyone["limits"]["account_id"] == alpha.id  # current state: active only
 
 
+def test_archived_open_trade_and_flag(client: TestClient, session: Session, alpha: Account) -> None:
+    """R-05: an archived account's open trade is never a live position; the flag tells the UI."""
+    old = add_account(session, "Old", 3, status=AccountStatus.ARCHIVED.value)
+    stale = open_position(session, old)
+    live = open_position(session, alpha, position_id=77)
+
+    everyone = home(client)
+    alone = home(client, account_id=old.id)
+
+    assert {p["trade_id"] for p in everyone["open_positions"]} == {live.id}
+    assert stale.id not in {p["trade_id"] for p in alone["open_positions"]}
+    assert (everyone["account_archived"], alone["account_archived"]) == (False, True)
+    assert home(client, account_id=alpha.id)["account_archived"] is False
+
+
+def test_passed_account_counts_in_all_accounts_stats(
+    client: TestClient, session: Session, alpha: Account
+) -> None:
+    """R-05 widening: only archive hides anything, and only from current state; a passed
+    account's trades count in «all accounts» like in digests (it was left out before)."""
+    passed = add_account(
+        session, "Passed", 4, status=AccountStatus.PASSED.value, reference_balance=D("10000.00")
+    )
+    closed(session, passed, NOW - timedelta(minutes=20), "50.00", r_multiple=D("0.5"))
+
+    today = home(client)["kpis"]["today"]
+
+    assert today["trades"] == 1
+    assert D(today["total_r"]) == D("0.5")
+
+
+def test_a_sizeless_archived_account_never_blanks_the_flat_percent(
+    client: TestClient, session: Session, alpha: Account
+) -> None:
+    add_account(session, "Old sizeless", 5, status=AccountStatus.ARCHIVED.value)
+
+    today = home(client)["kpis"]["today"]
+
+    assert today["trades"] == 0
+    assert today["pct"] is not None
+
+
 @pytest.fixture
 def no_account_limits(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     def edit(source: str) -> str:

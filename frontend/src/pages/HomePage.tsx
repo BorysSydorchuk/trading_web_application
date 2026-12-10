@@ -57,7 +57,9 @@ export function HomePage() {
   const archived = (allAccounts.data?.items ?? []).filter((a) => a.status === 'archived').map(({ id, name }) => ({ id, name }))
   // Until the account lists arrive the remembered choice is used as is (no extra request).
   const known = [...accounts, ...archived]
-  const accountId = !dashboard.data || !allAccounts.data || known.some((a) => a.id === selection.accountId) ? selection.accountId : null
+  // A failed archive list counts as «no archived accounts»: a stale choice still falls back to all.
+  const archiveLoaded = allAccounts.data !== undefined || allAccounts.isError
+  const accountId = !dashboard.data || !archiveLoaded || known.some((a) => a.id === selection.accountId) ? selection.accountId : null
   const range = rangeOf(selection)
   const charts = useHomeCharts(range, accountId)
   const home = useHome(accountId)
@@ -103,11 +105,12 @@ export function HomePage() {
           error={home.isError && !data ? homeErrorText(home.error) : null}
           accountCount={accounts.length}
           accountId={accountId}
+          archived={data?.account_archived ?? false}
         />
       </div>
       {home.isPending && <p role="status" className="text-sm text-ink-muted">{d.loading}</p>}
       {data && <OpenPositions data={data} />}
-      {data && <KpiRow kpis={data.kpis} metric={metric} onPick={setMetric} />}
+      {data && <KpiRow kpis={data.kpis} metric={metric} onPick={setMetric} archived={data.account_archived ?? false} />}
       <NeedsDescriptionTiles />
       <BottomCharts charts={charts.data} />
       <section aria-label={uk.home.more} className="flex flex-col gap-3">

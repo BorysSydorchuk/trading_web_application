@@ -1207,5 +1207,7 @@ Stored in `digests.ai_review` (JSONB, migration). `ai_summary` (old text) stays 
   `account_id` may name an archived account (viewing; was 404); unknown ids stay 404.
 - Current-state parts of `/api/home` use active accounts only (or the selected account unless archived): `limits`
   and `kpis.max_loss` are null for an archived account; `open_positions` never lists an archived account.
+  `account_archived: bool` (new) is true when the selected account is archived (UI: «Рахунок в архіві» texts).
+  "All accounts" also counts passed / failed accounts now (every status, like digests).
   Supersedes the "archived -> 404" / "all accounts = active ones" lines of M8-10b and M8-14.
 

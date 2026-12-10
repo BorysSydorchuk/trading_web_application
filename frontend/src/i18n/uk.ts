@@ -1323,6 +1323,7 @@ export const uk = {
       firmNoFloating: 'плаваючий P&L невідомий',
       firmVerify: (items: string) => `перевірити: ${items}`,
       empty: 'Немає активних рахунків. Додайте рахунок у налаштуваннях.',
+      archived: 'Рахунок в архіві: ліміти не показуються.',
     },
     positions: {
       title: 'Відкриті позиції',
@@ -1363,6 +1364,7 @@ export const uk = {
       maxLossCaption: (account: string, limit: string) => `${account} · ліміт ${limit}`,
       maxLossNoFloating: 'без плаваючого P&L',
       maxLossNoLimits: 'ліміти рахунку не задані',
+      maxLossArchived: 'рахунок в архіві',
       hintIdle: 'графік ↗',
       hintOn: 'на графіку',
     },

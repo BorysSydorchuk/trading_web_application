@@ -128,12 +128,14 @@ export interface LimitsCardProps {
   error?: string | null
   /** Number of active accounts: with more than one and «Усі рахунки» the card notes why this account. */
   accountCount: number
+  /** The selected account is archived (owner decision R-05): no limits by design. */
+  archived?: boolean
   /** null = all accounts: the server picks the one closest to its daily stop (account chip in the header). */
   accountId: number | null
 }
 
 /** «Ліміти»: day / week / month bars of one account, trades this week and the room to the daily stop. */
-export function LimitsCard({ limits, error = null, accountCount, accountId }: LimitsCardProps) {
+export function LimitsCard({ limits, error = null, accountCount, accountId, archived = false }: LimitsCardProps) {
   const id = useId()
   const alert = limits?.firm_alert ?? null
   return (
@@ -164,7 +166,7 @@ export function LimitsCard({ limits, error = null, accountCount, accountId }: Li
       ) : limits === undefined ? (
         <p role="status" className="py-6 text-sm text-ink-muted">{uk.dashboard.loading}</p>
       ) : limits === null ? (
-        <p className="py-6 text-sm text-ink-muted">{t.empty}</p>
+        <p className="py-6 text-sm text-ink-muted">{archived ? t.archived : t.empty}</p>
       ) : (
         <>
           <LimitRow label={t.day} period={limits.day} />

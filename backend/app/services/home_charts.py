@@ -24,6 +24,7 @@ from app.domain import pct_sum as ps
 from app.domain.sessions import DEFAULT_TZ
 from app.errors import ApiError, config_error
 from app.models import Account, Trade
+from app.models.enums import AccountStatus
 from app.schemas import home_charts as schemas
 
 # Custom dates outside this window are rejected (422) instead of overflowing datetime.
@@ -106,9 +107,10 @@ def build(db: Session, start: date, end: date, account_id: int | None) -> schema
             {"currencies": sorted(currencies)},
         )
     sizes = {a.id: a.reference_balance for a in accounts}
+    active_sizes = [a.reference_balance for a in accounts if a.status == AccountStatus.ACTIVE.value]
     # as «Головна» KPIs: one account needs its size; with no trade, every account does
     sizeless = (account_id is not None and not ps.usable(sizes.get(account_id))) or (
-        not in_range and not all(ps.usable(s) for s in sizes.values())
+        not in_range and not all(ps.usable(s) for s in active_sizes)
     )
     cum = [None] * (len(in_range) + 1) if sizeless else ps.cumulative(in_range, sizes)
     cum_r = ps.cumulative_r(in_range)
