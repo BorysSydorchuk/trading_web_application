@@ -95,3 +95,32 @@ def test_worker_exits_1_when_the_lock_cannot_be_checked(
     with caplog.at_level("ERROR"):
         assert worker_main.main() == 1
     assert "single-worker lock could not be checked" in caplog.text
+
+
+@pytest.mark.parametrize("outcome", ["returns", "raises"])
+def test_lock_is_released_when_the_worker_stops(
+    outcome: str,
+    settings: Settings,
+    db_engine: Engine,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    from app.worker import main as worker_main
+
+    def fake_run(_settings: Settings) -> int:
+        if outcome == "raises":
+            raise RuntimeError("boom")
+        return 0
+
+    monkeypatch.setattr(worker_main, "get_settings", lambda: settings)
+    monkeypatch.setattr(worker_main, "setup_logging", lambda *_: tmp_path / "worker.log")
+    monkeypatch.setattr(worker_main, "get_engine", lambda: db_engine)
+    monkeypatch.setattr(worker_main, "_run", fake_run)
+    if outcome == "raises":
+        with pytest.raises(RuntimeError):
+            worker_main.main()
+    else:
+        assert worker_main.main() == 0
+    again = acquire_worker_lock(db_engine)
+    assert again is not None
+    again.release()

@@ -91,6 +91,7 @@ def test_stale_worker_databases_only_old_one_off_worker_copies() -> None:
         "trading_journal_qa_m3",
         "tj_backup_restore_20261114203923_test",  # not a worker copy -> kept
         "trading_journal_c1a2b3c_gw0_test",  # per-checkout fixed name -> kept
+        "trading_journal_c1a2b3c_test",  # per-checkout fixed no-xdist name -> kept
         "tj_m705_20261115194506_33f314_c9f8e7d_gw1_test",  # old per-checkout copy -> stale
         "tj_m705_20261115194506_33f314_c9f8e7d_test",  # old per-checkout no-xdist copy -> stale
     ]
@@ -109,7 +110,12 @@ def test_stale_after_is_24_hours() -> None:
 
 def test_stale_sweep_never_drops_copies_of_its_own_base() -> None:
     own = "tj_backup_restore_20261114203923_test"  # an old stamped base being re-run
-    names = ["tj_backup_restore_20261114203923_gw1_test", "tj_m705_20261115194506_33f314_gw1_test"]
+    names = [
+        "tj_backup_restore_20261114203923_gw1_test",
+        "tj_backup_restore_20261114203923_c9f8e7d_gw1_test",
+        "tj_backup_restore_20261114203923_c9f8e7d_test",
+        "tj_m705_20261115194506_33f314_gw1_test",
+    ]
     assert stale_worker_databases(names, NOW, own) == ["tj_m705_20261115194506_33f314_gw1_test"]
 
 
